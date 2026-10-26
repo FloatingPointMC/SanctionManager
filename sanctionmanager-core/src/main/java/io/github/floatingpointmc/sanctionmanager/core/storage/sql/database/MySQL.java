@@ -4,13 +4,12 @@ import com.google.gson.JsonObject;
 import com.zaxxer.hikari.HikariDataSource;
 import io.github.floatingpointmc.sanctionmanager.api.model.EntryType;
 import io.github.floatingpointmc.sanctionmanager.core.SanctionManagerCore;
-import io.github.floatingpointmc.sanctionmanager.core.model.EntrySnapshot;
 import io.github.floatingpointmc.sanctionmanager.core.service.storage.Addition;
+import io.github.floatingpointmc.sanctionmanager.core.util.UUIDUtil;
 import lombok.RequiredArgsConstructor;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
-import java.nio.ByteBuffer;
 import java.sql.*;
 import java.util.*;
 import java.util.Date;
@@ -97,24 +96,6 @@ public class MySQL implements IDatabase {
 
     private static final String INSERT_EXTRA =
             "INSERT INTO %s (parent_id, executor, expiry_time, execution_time, status, reason, extra_data) VALUES (?, ?, ?, ?, ?, ?, ?)";
-
-    private static byte[] uuidToBytes(@NotNull UUID uuid) {
-        return ByteBuffer.allocate(16)
-                .putLong(uuid.getMostSignificantBits())
-                .putLong(uuid.getLeastSignificantBits())
-                .array();
-    }
-
-    public static @NotNull UUID bytesToUuid(byte @NotNull [] bytes) {
-        if (bytes.length != 16) {
-            throw new IllegalArgumentException(
-                    "UUID must be exactly 16 bytes"
-            );
-        }
-
-        ByteBuffer buffer = ByteBuffer.wrap(bytes);
-        return new UUID(buffer.getLong(), buffer.getLong());
-    }
 
     @Override
     public void initialize() throws SQLException {
@@ -630,7 +611,7 @@ public class MySQL implements IDatabase {
                 String insertParent = "INSERT INTO sm_parent (target, type) VALUES (?, ?)";
                 long parentId;
                 try (PreparedStatement pstmt = connection.prepareStatement(insertParent, Statement.RETURN_GENERATED_KEYS)) {
-                    pstmt.setBytes(1, uuidToBytes(target));
+                    pstmt.setBytes(1, UUIDUtil.uuidToBytes(target));
                     pstmt.setString(2, typeName);
                     pstmt.executeUpdate();
                     try (ResultSet keys = pstmt.getGeneratedKeys()) {
@@ -647,7 +628,7 @@ public class MySQL implements IDatabase {
                 long relId;
                 try (PreparedStatement pstmt = connection.prepareStatement(String.format(insertData, dataTableName), Statement.RETURN_GENERATED_KEYS)) {
                     pstmt.setLong(1, parentId);
-                    pstmt.setBytes(2, uuidToBytes(executor));
+                    pstmt.setBytes(2, UUIDUtil.uuidToBytes(executor));
                     pstmt.setTimestamp(3, expiryTime != null ? new java.sql.Timestamp(expiryTime.getTime()) : null);
                     pstmt.setTimestamp(4, new java.sql.Timestamp(executingTime.getTime()));
                     pstmt.setInt(5, 0);
@@ -701,7 +682,7 @@ public class MySQL implements IDatabase {
         String query = "SELECT sp.id, sp.target, sp.type FROM sm_parent sp WHERE sp.target = ? ORDER BY sp.id ASC";
         try (Connection connection = dataSource.getConnection();
              PreparedStatement pstmt = connection.prepareStatement(query)) {
-            pstmt.setBytes(1, uuidToBytes(target));
+            pstmt.setBytes(1, UUIDUtil.uuidToBytes(target));
             try (ResultSet rs = pstmt.executeQuery()) {
                 while (rs.next()) {
                     results.add(buildEntry(rs, connection));
@@ -787,12 +768,12 @@ public class MySQL implements IDatabase {
      */
     private io.github.floatingpointmc.sanctionmanager.core.model.EntryPersisted buildEntry(@NotNull ResultSet parentRs, @NotNull Connection connection) throws SQLException {
         long id = parentRs.getLong("id");
-        UUID target = bytesToUuid(parentRs.getBytes("target"));
+        UUID target = UUIDUtil.bytesToUuid(parentRs.getBytes("target"));
         String typeId = parentRs.getString("type");
 
         String dataTableName = "sm_data_" + typeId;
         String dataQuery = "SELECT rel_id, executor, expiry_time, execution_time, status, reason" +
-                (core.getTypeManager().getType(typeId).hasExtraData() ? ", extra_data" : "") +
+                (core.getTypeManager().getType(typeId).withExtraData() ? ", extra_data" : "") +
                 " FROM " + dataTableName + " WHERE parent_id = ? LIMIT 1";
 
         try (PreparedStatement pstmt = connection.prepareStatement(dataQuery)) {
@@ -813,7 +794,7 @@ public class MySQL implements IDatabase {
     private io.github.floatingpointmc.sanctionmanager.core.model.EntryPersisted resultSetToEntry(long id, @NotNull UUID target, @NotNull String typeId,
                                            @NotNull ResultSet rs) throws SQLException {
         long relId = rs.getLong("rel_id");
-        UUID executor = bytesToUuid(rs.getBytes("executor"));
+        UUID executor = UUIDUtil.bytesToUuid(rs.getBytes("executor"));
         java.sql.Timestamp expiryTs = rs.getTimestamp("expiry_time");
         java.sql.Timestamp executionTs = rs.getTimestamp("execution_time");
         int status = rs.getInt("status");
@@ -823,7 +804,7 @@ public class MySQL implements IDatabase {
         Date executionTime = new Date(executionTs.getTime());
 
         JsonObject data = null;
-        if (core.getTypeManager().getType(typeId).hasExtraData()) {
+        if (core.getTypeManager().getType(typeId).withExtraData()) {
             String dataStr = rs.getString("extra_data");
             if (dataStr != null) {
                 data = com.google.gson.JsonParser.parseString(dataStr).getAsJsonObject();

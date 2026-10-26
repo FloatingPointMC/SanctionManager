@@ -41,8 +41,6 @@ public class DatabaseStorageService implements IStorageService {
      * <p>
      * CF-03 FIX: Cleanup resources on any initialization failure.
      * </p>
-     *
-     * @throws Exception if initialization fails
      */
     @SneakyThrows
     @Override
@@ -87,18 +85,7 @@ public class DatabaseStorageService implements IStorageService {
             throw new IllegalStateException("Database not initialized");
         }
         try {
-            database.insert("sm_data_" + entry.getType(), entry.getTarget(), entry.getExecutor(), executingTime, expiryTime, entry.getDataInternal());
-            if (database instanceof io.github.floatingpointmc.sanctionmanager.core.storage.sql.database.SQLite) {
-                return ((io.github.floatingpointmc.sanctionmanager.core.storage.sql.database.SQLite) database).insertEntry(
-                        entry.getType().getIdentifier(), entry.getTarget(),
-                        entry.getExecutor(), entry.getReason(), executingTime, expiryTime, entry.getDataInternal());
-            } else if (database instanceof io.github.floatingpointmc.sanctionmanager.core.storage.sql.database.MySQL) {
-                return ((io.github.floatingpointmc.sanctionmanager.core.storage.sql.database.MySQL) database).insert(
-                        entry.getType().getIdentifier(), entry.getTarget(),
-                        entry.getExecutor(), entry.getReason(), executingTime, expiryTime, entry.getDataInternal());
-            } else {
-                throw new IOException("Unsupported database implementation: " + database.getClass().getName());
-            }
+            return database.insert(entry.getType().getIdentifier(), entry.getTarget(), entry.getExecutor(), entry.getReason(), executingTime, expiryTime, entry.getDataInternal());
         } catch (SQLException e) {
             throw new IOException("Failed to insert record", e);
         }

@@ -3,6 +3,7 @@ package io.github.floatingpointmc.sanctionmanager.core.storage.sql.database;
 import com.google.gson.JsonObject;
 import com.zaxxer.hikari.HikariDataSource;
 import io.github.floatingpointmc.sanctionmanager.core.SanctionManagerCore;
+import io.github.floatingpointmc.sanctionmanager.core.service.storage.Addition;
 import lombok.RequiredArgsConstructor;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -48,7 +49,7 @@ public class PostgreSQL implements IDatabase {
     }
 
     @Override
-    public void insert(@NotNull String tableName, @NotNull UUID target, @Nullable String reason, @NotNull Date executingTime, @Nullable Date expiryTime, @Nullable JsonObject data) {
-
+    public @NotNull Addition insert(@NotNull String typeName, @NotNull UUID target, @NotNull UUID executor, @Nullable String reason, @NotNull Date executingTime, @Nullable Date expiryTime, @Nullable JsonObject data) throws SQLException {
+        return null;
     }
 }

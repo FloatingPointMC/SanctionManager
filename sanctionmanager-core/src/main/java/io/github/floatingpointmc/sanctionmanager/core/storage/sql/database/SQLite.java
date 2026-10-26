@@ -2,14 +2,15 @@ package io.github.floatingpointmc.sanctionmanager.core.storage.sql.database;
 
 import com.google.gson.JsonObject;
 import com.zaxxer.hikari.HikariDataSource;
+import io.github.floatingpointmc.sanctionmanager.api.model.EntryType;
 import io.github.floatingpointmc.sanctionmanager.core.SanctionManagerCore;
 import io.github.floatingpointmc.sanctionmanager.core.model.EntryPersisted;
 import io.github.floatingpointmc.sanctionmanager.core.service.storage.Addition;
+import io.github.floatingpointmc.sanctionmanager.core.util.UUIDUtil;
 import lombok.RequiredArgsConstructor;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
-import java.nio.ByteBuffer;
 import java.sql.*;
 import java.util.*;
 import java.util.Date;
@@ -86,8 +87,8 @@ public class SQLite implements IDatabase {
                 stmt.execute(CREATE_PARENT_INDEX);
             }
 
-            for (String typeId : core.getTypeManager().getTypeIdentifiers()) {
-                createDataTable(connection, typeId);
+            for (EntryType type : core.getTypeManager().getTypes()) {
+                createDataTable(connection, type.getIdentifier());
             }
 
             loadMetadata(connection);
@@ -96,7 +97,7 @@ public class SQLite implements IDatabase {
 
     private void createDataTable(@NotNull Connection connection, @NotNull String typeId) throws SQLException {
         String tableName = "sm_data_" + typeId;
-        String createStmt = core.getTypeManager().getType(typeId).hasExtraData()
+        String createStmt = core.getTypeManager().getType(typeId).withExtraData()
                 ? String.format(CREATE_DATA_TABLE_EXTRA, tableName)
                 : String.format(CREATE_DATA_TABLE, tableName);
 
@@ -155,26 +156,19 @@ public class SQLite implements IDatabase {
         }
     }
 
-    @Override
-    public void insert(@NotNull String tableName, @NotNull UUID target, @Nullable String reason,
-                       @NotNull Date executingTime, @Nullable Date expiryTime, @Nullable JsonObject data) {
-        throw new UnsupportedOperationException("Use complete methods in DatabaseStorageService");
-    }
-
     /**
      * Inserts a new entry and returns global and type-relative IDs.
      */
-    public Addition insertEntry(@NotNull String typeId, @NotNull UUID target, @NotNull UUID executor,
-                                @Nullable String reason, @NotNull Date executingTime,
-                                @Nullable Date expiryTime, @Nullable JsonObject data) throws SQLException {
+    @Override
+    public @NotNull Addition insert(@NotNull String typeName, @NotNull UUID target, @NotNull UUID executor, @Nullable String reason, @NotNull Date executingTime, @Nullable Date expiryTime, @Nullable JsonObject data) throws SQLException {
         try (Connection connection = dataSource.getConnection()) {
             connection.setAutoCommit(false);
             try {
                 String insertParent = "INSERT INTO sm_parent (target, type) VALUES (?, ?)";
                 long parentId;
                 try (PreparedStatement pstmt = connection.prepareStatement(insertParent, Statement.RETURN_GENERATED_KEYS)) {
-                    pstmt.setBytes(1, uuidToBytes(target));
-                    pstmt.setString(2, typeId);
+                    pstmt.setBytes(1, UUIDUtil.uuidToBytes(target));
+                    pstmt.setString(2, typeName);
                     pstmt.executeUpdate();
                     try (ResultSet keys = pstmt.getGeneratedKeys()) {
                         if (keys.next()) {
@@ -185,7 +179,7 @@ public class SQLite implements IDatabase {
                     }
                 }
 
-                String dataTableName = "sm_data_" + typeId;
+                String dataTableName = "sm_data_" + typeName;
                 String insertData = data == null
                         ? "INSERT INTO " + dataTableName + " (parent_id, executor, expiry_time, execution_time, status, reason) VALUES (?, ?, ?, ?, ?, ?)"
                         : "INSERT INTO " + dataTableName + " (parent_id, executor, expiry_time, execution_time, status, reason, extra_data) VALUES (?, ?, ?, ?, ?, ?, ?)";
@@ -193,7 +187,7 @@ public class SQLite implements IDatabase {
                 long relId;
                 try (PreparedStatement pstmt = connection.prepareStatement(insertData, Statement.RETURN_GENERATED_KEYS)) {
                     pstmt.setLong(1, parentId);
-                    pstmt.setBytes(2, uuidToBytes(executor));
+                    pstmt.setBytes(2, UUIDUtil.uuidToBytes(executor));
                     pstmt.setObject(3, expiryTime != null ? expiryTime.getTime() : null);
                     pstmt.setLong(4, executingTime.getTime());
                     pstmt.setInt(5, 0);
@@ -247,7 +241,7 @@ public class SQLite implements IDatabase {
         String query = "SELECT sp.id, sp.target, sp.type FROM sm_parent sp WHERE sp.target = ? ORDER BY sp.id ASC";
         try (Connection connection = dataSource.getConnection();
              PreparedStatement pstmt = connection.prepareStatement(query)) {
-            pstmt.setBytes(1, uuidToBytes(target));
+            pstmt.setBytes(1, UUIDUtil.uuidToBytes(target));
             try (ResultSet rs = pstmt.executeQuery()) {
                 while (rs.next()) {
                     results.add(buildEntry(rs, connection));
@@ -265,7 +259,7 @@ public class SQLite implements IDatabase {
         String dataTableName = "sm_data_" + typeId;
         String query = "SELECT sp.id, sp.target, sp.type FROM sm_parent sp " +
                 "INNER JOIN " + dataTableName + " sd ON sp.id = sd.parent_id " +
-                "WHERE sd.rel_id = ? ORDER BY sp.id ASC";
+                "WHERE sd.rel_id = ? ORDER BY sp.id";
 
         try (Connection connection = dataSource.getConnection();
              PreparedStatement pstmt = connection.prepareStatement(query)) {
@@ -333,12 +327,12 @@ public class SQLite implements IDatabase {
      */
     private EntryPersisted buildEntry(@NotNull ResultSet parentRs, @NotNull Connection connection) throws SQLException {
         long id = parentRs.getLong("id");
-        UUID target = bytesToUuid(parentRs.getBytes("target"));
+        UUID target = UUIDUtil.bytesToUuid(parentRs.getBytes("target"));
         String typeId = parentRs.getString("type");
 
         String dataTableName = "sm_data_" + typeId;
         String dataQuery = "SELECT rel_id, executor, expiry_time, execution_time, status, reason" +
-                (core.getTypeManager().getType(typeId).hasExtraData() ? ", extra_data" : "") +
+                (core.getTypeManager().getType(typeId).withExtraData() ? ", extra_data" : "") +
                 " FROM " + dataTableName + " WHERE parent_id = ? LIMIT 1";
 
         try (PreparedStatement pstmt = connection.prepareStatement(dataQuery)) {
@@ -359,7 +353,7 @@ public class SQLite implements IDatabase {
     private EntryPersisted resultSetToEntry(long id, @NotNull UUID target, @NotNull String typeId,
                                            @NotNull ResultSet rs) throws SQLException {
         long relId = rs.getLong("rel_id");
-        UUID executor = bytesToUuid(rs.getBytes("executor"));
+        UUID executor = UUIDUtil.bytesToUuid(rs.getBytes("executor"));
         Long expiryTimeMs = rs.getObject("expiry_time") != null ? rs.getLong("expiry_time") : null;
         Long executionTimeMs = rs.getLong("execution_time");
         int status = rs.getInt("status");
@@ -369,7 +363,7 @@ public class SQLite implements IDatabase {
         Date executionTime = new Date(executionTimeMs);
 
         JsonObject data = null;
-        if (core.getTypeManager().getType(typeId).hasExtraData()) {
+        if (core.getTypeManager().getType(typeId).withExtraData()) {
             String dataStr = rs.getString("extra_data");
             if (dataStr != null) {
                 data = com.google.gson.JsonParser.parseString(dataStr).getAsJsonObject();
@@ -391,26 +385,5 @@ public class SQLite implements IDatabase {
                 null,
                 0
         );
-    }
-
-    /**
-     * UUID to 16-byte BLOB.
-     */
-    private static byte[] uuidToBytes(@NotNull UUID uuid) {
-        return ByteBuffer.allocate(16)
-                .putLong(uuid.getMostSignificantBits())
-                .putLong(uuid.getLeastSignificantBits())
-                .array();
-    }
-
-    /**
-     * 16-byte BLOB to UUID.
-     */
-    private static @NotNull UUID bytesToUuid(byte @NotNull [] bytes) {
-        if (bytes.length != 16) {
-            throw new IllegalArgumentException("UUID must be exactly 16 bytes");
-        }
-        ByteBuffer buffer = ByteBuffer.wrap(bytes);
-        return new UUID(buffer.getLong(), buffer.getLong());
     }
 }
