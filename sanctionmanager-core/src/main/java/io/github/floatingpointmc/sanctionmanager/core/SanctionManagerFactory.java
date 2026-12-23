@@ -10,6 +10,11 @@ import org.jetbrains.annotations.NotNull;
 
 import java.util.*;
 
+/**
+ * Configures a single {@link SanctionManagerCore} and its entry types.
+ * Call {@link #create(CoreConfig)}, register types, then call {@link #initialize()}.
+ * Create a new factory to restart the Core or retry a failed initialization.
+ */
 @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
 public class SanctionManagerFactory {
     private final CoreConfig coreConfig;
@@ -17,16 +22,11 @@ public class SanctionManagerFactory {
     private volatile boolean initialized = false;
 
     /**
-     * Creates a new SanctionManagerCore instance with the specified configuration.
-     * <p>
-     * After creation, call {@link #types(EntryType...)} or {@link #addTypes(EntryType...)}
-     * to register entry types, then call {@link #initialize()} to activate the Core.
-     * </p>
+     * Creates a factory with no registered types. Services are constructed during {@link #initialize()}.
      *
-     * @param config the Core configuration. Cannot be null.
-     * @return a new uninitialized Core instance
+     * @param config the storage and cache settings for the Core
+     * @return a new factory
      * @throws NullPointerException if {@code config} is null
-     * @throws IllegalArgumentException if the cache configuration is invalid (see {@link CacheService})
      */
     public static SanctionManagerFactory create(@NotNull CoreConfig config) {
         Objects.requireNonNull(config, "config cannot be null");
@@ -39,8 +39,8 @@ public class SanctionManagerFactory {
      * Replaces the list of entry types to register on {@link #initialize()}.
      *
      * @param types the entry types. Cannot be null and must not contain null or duplicate elements.
-     * @return this Core, for chaining
-     * @throws IllegalStateException if the Core is currently initialized
+     * @return this factory, for chaining
+     * @throws IllegalStateException if initialization has already been attempted
      * @throws NullPointerException if {@code types} or any element is null
      * @throws IllegalArgumentException if {@code types} contains duplicates (compared by identifier)
      */
@@ -59,8 +59,8 @@ public class SanctionManagerFactory {
      * </p>
      *
      * @param types the entry types to add. Cannot be null and must not contain null or duplicate elements.
-     * @return this Core, for chaining
-     * @throws IllegalStateException if the Core is currently initialized
+     * @return this factory, for chaining
+     * @throws IllegalStateException if initialization has already been attempted
      * @throws NullPointerException if {@code types} or any element is null
      * @throws IllegalArgumentException if {@code types} itself contains duplicates (compared by identifier)
      */
@@ -73,16 +73,13 @@ public class SanctionManagerFactory {
 
 
     /**
-     * Initializes the Core and registers it as the active API instance.
-     * <p>
-     * This method must be called before using any services. It builds the {@link TypeManager} from the
-     * registered types, initializes storage, and registers this Core with the global {@code SanctionManagerAPI}.
-     * </p>
+     * Builds the {@link TypeManager}, opens storage and registers the Core with the global API.
+     * The first attempt consumes this factory even if initialization fails.
      *
-     * @throws IllegalStateException if the Core has already been initialized
-     * @throws UnsupportedOperationException if database storage is configured (not implemented)
-     * @throws IllegalArgumentException if the binary file configuration is invalid
-     * @throws RuntimeException if storage initialization fails
+     * @return the initialized Core
+     * @throws IllegalStateException if initialization has already been attempted
+     * @throws IllegalArgumentException if the storage or {@link CacheService cache} settings are invalid
+     * @throws UnsupportedOperationException if the selected database backend is unavailable
      */
     public SanctionManagerCore initialize() {
         synchronized (this) {

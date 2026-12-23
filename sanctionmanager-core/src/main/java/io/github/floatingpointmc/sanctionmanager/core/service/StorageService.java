@@ -14,7 +14,7 @@ import java.io.IOException;
  * Facade for the persistence storage layer.
  * <p>
  * Delegates to either {@link DatabaseStorageService} or {@link BinaryFileStorageService} based on configuration.
- * Handles initialization of the selected storage implementation. The database backend is not implemented.
+ * Handles initialization of the selected storage implementation.
  * </p>
  */
 @Slf4j
@@ -49,7 +49,7 @@ public class StorageService {
      * Must be called during Core initialization to set up the persistence layer.
      * </p>
      *
-     * @throws UnsupportedOperationException if the database backend is selected (not implemented)
+     * @throws UnsupportedOperationException if PostgreSQL is selected
      * @throws IllegalArgumentException      if the binary file configuration is invalid
      * @throws RuntimeException              if the storage backend fails to open
      */

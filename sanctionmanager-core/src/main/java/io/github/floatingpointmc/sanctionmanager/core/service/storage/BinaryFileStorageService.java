@@ -70,18 +70,43 @@ public class BinaryFileStorageService implements IStorageService {
     }
 
     /**
-     * {@inheritDoc}
-     * <p>
-     * Delegates to {@link StorageEngine#insertRecord(EntrySnapshot, Date, Date)} (EntrySnapshot)}, which assigns a new ID; the ID of
-     * the given entry is ignored.
-     * </p>
+     * Delegates to {@link StorageEngine#insertRecord(EntrySnapshot, Date, Date)}.
      *
-     * @throws IllegalStateException if this service is not initialized
+     * @throws IllegalStateException if the engine is unavailable or the snapshot rejects access to its persistence state
      */
     @Override
     public @NotNull Addition insertRecord(@NotNull EntrySnapshot entry, @NotNull Date executingTime, @Nullable Date expiryTime) throws IOException {
         ensureInitialized();
         return engine.insertRecord(entry, executingTime, expiryTime);
+    }
+
+    @Override
+    public synchronized @NotNull ReplaceResult replaceActiveRecords(@NotNull EntrySnapshot entry, @NotNull Date executingTime,
+                                                                    @Nullable Date expiryTime, @NotNull UUID withdrawnBy,
+                                                                    @Nullable String withdrawReason) throws IOException {
+        ensureInitialized();
+        List<Long> replacedIds = withdrawAllActiveRecords(
+                entry.getTarget(), entry.getType().getIdentifier(), executingTime, withdrawnBy, withdrawReason);
+        Addition addition = engine.insertRecord(entry, executingTime, expiryTime);
+        return new ReplaceResult(addition, replacedIds);
+    }
+
+    @Override
+    public synchronized @NotNull List<Long> withdrawAllActiveRecords(@NotNull UUID target, @NotNull String typeId,
+                                                                     @NotNull Date now, @NotNull UUID withdrawnBy,
+                                                                     @Nullable String withdrawReason) throws IOException {
+        ensureInitialized();
+        List<Long> withdrawn = new ArrayList<Long>();
+        for (EntryPersisted existing : engine.queryByTarget(target)) {
+            if (!existing.getType().getIdentifier().equals(typeId)) continue;
+            if (existing.isWithdrawn() || existing.isOverridden()) continue;
+            if (existing.getExpiryTime() != null && !existing.getExpiryTime().after(now)) continue;
+            existing.setWithdrawnBy(withdrawnBy);
+            existing.setWithdrawalReason(withdrawReason);
+            engine.updateRecord(existing);
+            withdrawn.add(existing.getId());
+        }
+        return withdrawn;
     }
 
     /**

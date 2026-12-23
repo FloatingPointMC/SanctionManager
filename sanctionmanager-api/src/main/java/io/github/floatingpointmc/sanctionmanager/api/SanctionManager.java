@@ -1,7 +1,7 @@
 package io.github.floatingpointmc.sanctionmanager.api;
 
 import io.github.floatingpointmc.sanctionmanager.api.factory.EntryFactory;
-import io.github.floatingpointmc.sanctionmanager.api.model.Entry;
+import io.github.floatingpointmc.sanctionmanager.api.model.EntryWrapper;
 import io.github.floatingpointmc.sanctionmanager.api.service.EntryService;
 import org.jetbrains.annotations.NotNull;
 
@@ -28,6 +28,7 @@ public interface SanctionManager {
      * </p>
      *
      * @return the EntryService, never null
+     * @throws IllegalStateException if the Core has been shut down
      */
     @NotNull EntryService getEntryService();
 
@@ -35,10 +36,11 @@ public interface SanctionManager {
      * Gets the {@code EntryFactory} for creating new pending entries.
      * <p>
      * The returned factory is stable for the duration of the current Core lifecycle.
-     * Entries created by this factory must be persisted via {@link EntryService#execute(Entry)}.
+     * Entries created by this factory must be persisted via {@link EntryService#execute(EntryWrapper)}.
      * </p>
      *
      * @return the EntryFactory, never null
+     * @throws IllegalStateException if the Core has been shut down
      */
     @NotNull EntryFactory getEntryFactory();
 }

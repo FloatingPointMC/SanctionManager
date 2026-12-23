@@ -20,15 +20,15 @@ import java.util.UUID;
  * </p>
  */
 public class EntrySnapshot implements Entry {
-    @Getter(onMethod_ = {@Override})
+    @Getter
     private final @NotNull EntryType type;
-    @Getter(onMethod_ = {@Override})
+    @Getter
     private final @NotNull UUID target;
-    @Getter(onMethod_ = {@Override})
+    @Getter
     private final @NotNull UUID executor;
     @Getter
     private final @Nullable Duration duration;
-    @Getter(onMethod_ = {@Override})
+    @Getter
     private final @Nullable String reason;
     private final @Nullable JsonObject data;
 

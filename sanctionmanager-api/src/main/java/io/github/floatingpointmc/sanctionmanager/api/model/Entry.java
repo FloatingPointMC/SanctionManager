@@ -16,7 +16,7 @@ import java.util.UUID;
  * </p>
  * <p>
  * <strong>Pending Entries:</strong> Before persistence, calls to {@link #getId()}, {@link #getRelId()},
- * {@link #getExecutingTime()}, and methods querying withdrawn or overridden state will throw {@code IllegalStateException}.
+ * {@link #getExecutingTime()}, {@link #getExpiryTime()}, and methods querying withdrawn or overridden state will throw {@code IllegalStateException}.
  * </p>
  * <p>
  * <strong>Query Snapshots:</strong> After persistence, query results return independent, read-only snapshots.
@@ -32,7 +32,7 @@ public interface Entry {
     /**
      * Gets the unique ID assigned by the persistence layer.
      * <p>
-     * For pending entries (before {@link EntryService#execute(Entry)}),
+     * For pending entries (before {@link EntryService#execute(EntryWrapper)}),
      * this method throws {@code IllegalStateException}.
      * </p>
      *
@@ -44,7 +44,7 @@ public interface Entry {
     /**
      * Gets the relation ID, assigned by the persistence layer and unique per entry type.
      * <p>
-     * For pending entries (before {@link EntryService#execute(Entry)}),
+     * For pending entries (before {@link EntryService#execute(EntryWrapper)}),
      * this method throws {@code IllegalStateException}.
      * </p>
      *
@@ -54,13 +54,9 @@ public interface Entry {
     long getRelId() throws IllegalStateException;
 
     /**
-     * Gets the entry type name (e.g., "BAN", "MUTE", "KICK").
-     * <p>
-     * The type is immutable and must be non-empty. The exact type name depends on application
-     * configuration and type registration.
-     * </p>
+     * Gets the registered type that defines this sanction and its support for extra data.
      *
-     * @return the type name, never null
+     * @return the entry type
      */
     @NotNull EntryType getType();
 
@@ -88,7 +84,8 @@ public interface Entry {
      * Gets the time at which the sanction expires.
      * <p>
      * If the sanction has no expiration (permanent), returns {@code null}.
-     * For immediate expiration, this equals {@link #getExecutingTime()}.
+     * A zero duration makes this equal to {@link #getExecutingTime()}.
+     * Pending entries have no expiry timestamp yet, even when the duration is known.
      * </p>
      *
      * @return the expiry time, or {@code null} if the entry never expires
@@ -109,7 +106,7 @@ public interface Entry {
     /**
      * Gets the timestamp when this entry was persisted.
      * <p>
-     * For pending entries (before {@link EntryService#execute(Entry)}),
+     * For pending entries (before {@link EntryService#execute(EntryWrapper)}),
      * this method throws {@code IllegalStateException}.
      * </p>
      *
@@ -121,8 +118,9 @@ public interface Entry {
     /**
      * Indicates whether this entry has been withdrawn.
      * <p>
-     * Equivalent to {@code getWithdrawnBy() != null}. A withdrawn entry can no longer be active
-     * regardless of its expiration status.
+     * A withdrawn entry can no longer be active regardless of its expiration status.
+     * For historical entries migrated from schemas that did not record withdrawal metadata,
+     * this method still returns {@code true} even when {@link #getWithdrawnBy()} returns {@code null}.
      * </p>
      *
      * @return {@code true} if this entry has been withdrawn
@@ -133,7 +131,8 @@ public interface Entry {
     /**
      * Gets the UUID of the player or system that withdrew this entry.
      * <p>
-     * Returns {@code null} if the entry has not been withdrawn.
+     * Returns {@code null} if the entry has not been withdrawn, or if the entry was withdrawn
+     * before withdrawal metadata persistence was introduced (unknown withdrawer).
      * </p>
      *
      * @return the UUID of the player or system that withdrew this entry, or {@code null}

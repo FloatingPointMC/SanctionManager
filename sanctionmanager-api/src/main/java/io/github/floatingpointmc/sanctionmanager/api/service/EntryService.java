@@ -140,6 +140,40 @@ public interface EntryService {
     void execute(@NotNull EntryWrapper entry);
 
     /**
+     * Atomically inserts a pending entry and marks all currently active entries of the same
+     * target and type as withdrawn within a single storage transaction.
+     * <p>
+     * If persisting the new entry or withdrawing existing active entries fails, the transaction
+     * is rolled back so that previously active entries remain unchanged and no duplicate active
+     * entries are created.
+     * </p>
+     *
+     * @param entry          the pending entry to persist
+     * @param withdrawnBy    the UUID recorded as withdrawing replaced entries. Cannot be null.
+     * @param withdrawReason the reason recorded for replaced entries. May be null.
+     * @throws NullPointerException if {@code entry} or {@code withdrawnBy} is null
+     * @throws IllegalArgumentException if {@code entry} was not created by this Core's EntryFactory or has already been persisted
+     * @throws IllegalStateException if the Core is not initialized or has been shut down
+     * @throws RuntimeException if persistence or transaction operations fail
+     */
+    void replaceActive(@NotNull EntryWrapper entry, @NotNull UUID withdrawnBy, @Nullable String withdrawReason);
+
+    /**
+     * Atomically marks all currently active entries for the given target and type as withdrawn.
+     *
+     * @param target         the target UUID. Cannot be null.
+     * @param type           the entry type identifier. Cannot be null or blank.
+     * @param withdrawnBy    the UUID recorded as withdrawing the entries. Cannot be null.
+     * @param withdrawReason the reason recorded for withdrawal. May be null.
+     * @return the number of active entries withdrawn
+     * @throws NullPointerException if {@code target}, {@code type}, or {@code withdrawnBy} is null
+     * @throws IllegalArgumentException if {@code type} is blank
+     * @throws IllegalStateException if the Core is not initialized or has been shut down
+     * @throws RuntimeException if persistence or transaction operations fail
+     */
+    int withdrawAllActive(@NotNull UUID target, @NotNull String type, @NotNull UUID withdrawnBy, @Nullable String withdrawReason);
+
+    /**
      * Updates the extended data of an entry.
      * <p>
      * The provided {@code newData} must be a complete JSON object (not a patch); it replaces the

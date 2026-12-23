@@ -30,6 +30,14 @@ public final class RedisConfig {
      */
     private final @NotNull CredentialProvider credentialProvider;
 
+    /**
+     * Configures a Redis endpoint without opening a connection.
+     *
+     * @param host the Redis hostname or IP address
+     * @param port the TCP port
+     * @param provider the credential provider used during connection setup
+     * @return the Redis connection settings
+     */
     public static @NotNull RedisConfig of(@NotNull String host, int port, @NotNull CredentialProvider provider) {
         return new RedisConfig(host, port, provider);
     }

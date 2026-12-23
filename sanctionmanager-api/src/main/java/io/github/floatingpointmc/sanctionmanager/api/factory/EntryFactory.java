@@ -42,11 +42,10 @@ public interface EntryFactory {
      *                  {@linkplain EntryType#withExtraData() supports extended data}.
      *                  The object is not copied at creation time; callers should not modify it afterward.
      *
-     * @return a new pending Entry instance
+     * @return a wrapper around a new pending entry
      * @throws NullPointerException if {@code type} is null
      * @throws IllegalArgumentException if type is empty or unregistered, if the presence of {@code data} does not
      *                                  match the type's extended data support, or if duration is negative
-     * @throws IllegalStateException if the Core has never been initialized
      */
     @NotNull EntryWrapper create(
             @NotNull String type,
@@ -71,11 +70,10 @@ public interface EntryFactory {
      * @param reason   the reason for the sanction. May be null.
      * @param duration the duration of the sanction. {@code null} means permanent. {@code Duration.ZERO} means immediate expiration.
      *
-     * @return a new pending Entry instance
+     * @return a wrapper around a new pending entry
      * @throws NullPointerException if {@code type} is null
      * @throws IllegalArgumentException if type is empty or unregistered, if the type requires extended data,
      *                                  or if duration is negative
-     * @throws IllegalStateException if the Core has never been initialized
      */
     default @NotNull EntryWrapper create(
             @NotNull String type,
@@ -87,5 +85,14 @@ public interface EntryFactory {
         return create(type, target, executor, reason, duration, null);
     }
 
+    /**
+     * Creates a wrapper around an existing entry without copying or persisting it.
+     * Wrapping a persisted entry preserves its identity and does not make it pending.
+     * For a query result that is already wrapped, pass {@link EntryWrapper#unwrap()}
+     * to this method to avoid nesting wrappers for update operations.
+     *
+     * @param entry the entry to use as the initial delegate
+     * @return a new wrapper that delegates to the supplied entry
+     */
     @NotNull EntryWrapper wrap(@NotNull Entry entry);
 }

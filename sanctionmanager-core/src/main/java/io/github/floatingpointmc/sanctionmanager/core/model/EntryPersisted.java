@@ -25,30 +25,30 @@ import java.util.UUID;
  * </p>
  */
 public class EntryPersisted implements Entry {
-    @Getter(onMethod_ = {@Override})
+    @Getter
     private final long id, relId;
-    @Getter(onMethod_ = {@Override})
+    @Getter
     private final @NotNull EntryType type;
-    @Getter(onMethod_ = {@Override})
+    @Getter
     private final @NotNull UUID target;
-    @Getter(onMethod_ = {@Override})
+    @Getter
     private final @NotNull UUID executor;
     private final @Nullable Date expiryTime;
     private final @NotNull Date executingTime;
-    @Getter(onMethod_ = {@Override})
+    @Getter
     private final @Nullable String reason;
     @Setter
     private @Nullable JsonObject data;
-    @Getter(onMethod_ = {@Override})
-    @Setter
+    @Getter
     private @Nullable UUID withdrawnBy;
-    @Getter(onMethod_ = {@Override})
+    @Getter
     @Setter
     private @Nullable String withdrawalReason;
-    @Getter(onMethod_ = {@Override})
+    private boolean withdrawn;
+    @Getter
     @Setter
     private boolean overridden;
-    @Getter(onMethod_ = {@Override})
+    @Getter
     @Setter
     private @Nullable Long overriddenBy;
     @Getter
@@ -56,7 +56,7 @@ public class EntryPersisted implements Entry {
     private int version;
 
     /**
-     * Creates a persisted entry. Arguments are stored as given, without copying or validation.
+     * Creates a persisted entry. Dates are copied. The supplied JSON object is retained by reference.
      *
      * @param id             the unique ID
      * @param relId          the type-relative ID
@@ -77,6 +77,18 @@ public class EntryPersisted implements Entry {
                           @Nullable Date expiryTime, @NotNull Date executingTime, @Nullable String reason,
                           @Nullable JsonObject data, @Nullable UUID withdrawnBy, @Nullable String withdrawReason,
                           boolean overridden, @Nullable Long overriddenBy, int version) {
+        this(id, relId, type, target, executor, expiryTime, executingTime, reason, data,
+                withdrawnBy, withdrawReason, withdrawnBy != null, overridden, overriddenBy, version);
+    }
+
+    /**
+     * Creates a persisted entry with an explicit withdrawn flag so legacy records lacking
+     * withdrawal metadata remain marked as withdrawn with a {@code null} withdrawer.
+     */
+    public EntryPersisted(long id, long relId, @NotNull EntryType type, @NotNull UUID target, @NotNull UUID executor,
+                          @Nullable Date expiryTime, @NotNull Date executingTime, @Nullable String reason,
+                          @Nullable JsonObject data, @Nullable UUID withdrawnBy, @Nullable String withdrawReason,
+                          boolean withdrawn, boolean overridden, @Nullable Long overriddenBy, int version) {
         this.id = id;
         this.relId = relId;
         this.type = type;
@@ -88,9 +100,17 @@ public class EntryPersisted implements Entry {
         this.data = data;
         this.withdrawnBy = withdrawnBy;
         this.withdrawalReason = withdrawReason;
+        this.withdrawn = withdrawn || withdrawnBy != null;
         this.overridden = overridden;
         this.overriddenBy = overriddenBy;
         this.version = version;
+    }
+
+    public void setWithdrawnBy(@Nullable UUID withdrawnBy) {
+        this.withdrawnBy = withdrawnBy;
+        if (withdrawnBy != null) {
+            this.withdrawn = true;
+        }
     }
 
     /**
@@ -116,11 +136,13 @@ public class EntryPersisted implements Entry {
     }
 
     /**
-     * {@inheritDoc}
+     * Checks whether this entry has been withdrawn.
+     *
+     * @return {@code true} if the withdrawn flag is set or a withdrawing UUID is present
      */
     @Override
     public boolean isWithdrawn() {
-        return withdrawnBy != null;
+        return withdrawn || withdrawnBy != null;
     }
 
     /**
@@ -171,6 +193,7 @@ public class EntryPersisted implements Entry {
                 data != null ? data.deepCopy() : null,
                 withdrawnBy,
                 withdrawalReason,
+                withdrawn,
                 overridden,
                 overriddenBy,
                 version

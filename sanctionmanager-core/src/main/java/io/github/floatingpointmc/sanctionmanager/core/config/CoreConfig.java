@@ -26,10 +26,23 @@ public final class CoreConfig {
     /** Cache configuration for runtime caching. */
     private final @NotNull CacheConfig cacheConfig;
 
+    /**
+     * Configures persistence with caching disabled.
+     *
+     * @param storageConfig the persistence backend settings
+     * @return a configuration using {@link CacheConfig#disabled()}
+     */
     public static @NotNull CoreConfig of(@NotNull StorageConfig storageConfig) {
         return new CoreConfig(storageConfig, CacheConfig.disabled());
     }
 
+    /**
+     * Combines storage and cache settings for a Core instance.
+     *
+     * @param storageConfig the persistence backend settings
+     * @param cacheConfig the cache policy and backend settings
+     * @return a configuration using both supplied settings
+     */
     public static @NotNull CoreConfig of(@NotNull StorageConfig storageConfig, @NotNull CacheConfig cacheConfig) {
         return new CoreConfig(storageConfig, cacheConfig);
     }

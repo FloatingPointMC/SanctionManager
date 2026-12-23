@@ -5,9 +5,15 @@ import org.jetbrains.annotations.NotNull;
 import java.nio.ByteBuffer;
 import java.util.UUID;
 
+/**
+ * Converts UUIDs to the fixed-width, big-endian binary format used by SQL storage.
+ */
 public class UUIDUtil {
     /**
-     * UUID to 16-byte BLOB.
+     * Writes the most significant 64 bits followed by the least significant 64 bits.
+     *
+     * @param uuid the UUID to encode
+     * @return a new 16-byte array
      */
     public static byte[] uuidToBytes(@NotNull UUID uuid) {
         return ByteBuffer.allocate(16)
@@ -17,7 +23,11 @@ public class UUIDUtil {
     }
 
     /**
-     * 16-byte BLOB to UUID.
+     * Decodes a value written by {@link #uuidToBytes(UUID)}.
+     *
+     * @param bytes the binary UUID
+     * @return the decoded UUID
+     * @throws IllegalArgumentException if the array length is not 16
      */
     public static @NotNull UUID bytesToUuid(byte @NotNull [] bytes) {
         if (bytes.length != 16) {

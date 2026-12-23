@@ -56,7 +56,11 @@ public class EntryServiceCore implements EntryService {
     }
 
     /**
-     * {@inheritDoc}
+     * Queries sanctions for one target, consulting the query cache first.
+     *
+     * @param target the sanctioned entity
+     * @param options state, time and type filters
+     * @return an unmodifiable list of independent snapshots ordered by execution time and then global ID
      */
     @Override
     public @NotNull List<Entry> query(@NotNull UUID target, @NotNull QueryOptions options) {
@@ -122,7 +126,11 @@ public class EntryServiceCore implements EntryService {
     }
 
     /**
-     * {@inheritDoc}
+     * Queries all targets. A nonempty type list further restricts the types allowed by the options.
+     *
+     * @param options state, time and type filters
+     * @param types additional type identifiers, or none to apply only the options
+     * @return an unmodifiable list of independent snapshots ordered by execution time and then global ID
      */
     @Override
     public @NotNull List<Entry> queryAll(@NotNull QueryOptions options, String @NotNull ... types) {
@@ -233,37 +241,35 @@ public class EntryServiceCore implements EntryService {
         QueryKey.LatestActiveQuery queryKey = new QueryKey.LatestActiveQuery(target, types);
 
         // Check cache and capture generation
+        Date now = new Date();
         long generation = core.getCacheService().getQueryGeneration();
         Optional<List<EntryPersisted>> cached = core.getCacheService().getQueryResult(queryKey);
         if (cached.isPresent()) {
-            // Cache hit - return the latest (should be single entry or empty)
             List<EntryPersisted> cachedList = cached.get();
             if (cachedList.isEmpty()) {
                 return Optional.empty();
             }
-            return Optional.of(new EntryWrapperImpl(cachedList.get(0)));
+            EntryPersisted hit = cachedList.get(0);
+            boolean stillActive = !hit.isWithdrawn()
+                    && !hit.isOverridden()
+                    && (hit.getExpiryTime() == null || hit.getExpiryTime().after(now));
+            if (stillActive) {
+                return Optional.of(new EntryWrapperImpl(hit));
+            }
+            // Cached entry expired or changed state; fall through to re-query storage.
         }
 
-        // Cache miss - query persistent storage
-        Date now = new Date();
-
+        // Cache miss or stale expiration - query persistent storage
         try {
             IStorageService storage = core.getStorageService().getStorageService();
-            List<EntryPersisted> entries = storage.queryByTarget(target);
+            Optional<EntryPersisted> latest = storage.queryLatestActive(target, allowedTypes, now);
 
-            Optional<EntryPersisted> latest = entries.stream()
-                    .filter(e -> allowedTypes.contains(e.getType().getIdentifier()))
-                    .filter(e -> !e.isWithdrawn())
-                    .filter(e -> !e.isOverridden())
-                    .filter(e -> e.getExpiryTime() == null || e.getExpiryTime().after(now))
-                    .peek(e -> {
-                        // Populate entry cache only if not already cached (prevents publishing stale data)
-                        if (!core.getCacheService().getById(e.getId()).isPresent()) {
-                            core.getCacheService().put(e);
-                        }
-                    })
-                    .max(Comparator.comparing(EntryPersisted::getExecutingTime)
-                            .thenComparingLong(EntryPersisted::getId));
+            latest.ifPresent(e -> {
+                // Populate entry cache only if not already cached (prevents publishing stale data)
+                if (!core.getCacheService().getById(e.getId()).isPresent()) {
+                    core.getCacheService().put(e);
+                }
+            });
 
             // Populate query result cache only if generation hasn't changed (prevents stale cache after concurrent invalidation)
             List<EntryPersisted> resultList = latest.map(Collections::singletonList)
@@ -424,6 +430,93 @@ public class EntryServiceCore implements EntryService {
         }
     }
 
+    @Override
+    public void replaceActive(@NotNull EntryWrapper entry, @NotNull UUID withdrawnBy, @Nullable String withdrawReason) {
+        if (!core.isInitialized()) {
+            throw new IllegalStateException("SanctionManagerCore is not initialized");
+        }
+
+        Objects.requireNonNull(entry, "entry cannot be null");
+        Objects.requireNonNull(withdrawnBy, "withdrawnBy cannot be null");
+
+        if (!(entry instanceof EntryWrapperImpl)) {
+            throw new IllegalArgumentException("Invalid Entry: not created by this Core");
+        }
+
+        Entry unwrapped = entry.unwrap();
+        if (!(unwrapped instanceof EntrySnapshot)) {
+            throw new IllegalArgumentException("Entry has already been executed");
+        }
+
+        EntrySnapshot tempSnapshot = (EntrySnapshot) unwrapped;
+        Date executingTime = new Date();
+        Date expiryTime = null;
+        if (tempSnapshot.getDuration() != null) {
+            expiryTime = new Date(executingTime.getTime() + tempSnapshot.getDuration().toMillis());
+        }
+
+        try {
+            IStorageService storage = core.getStorageService().getStorageService();
+            io.github.floatingpointmc.sanctionmanager.core.service.storage.ReplaceResult replaced =
+                    storage.replaceActiveRecords(tempSnapshot, executingTime, expiryTime, withdrawnBy, withdrawReason);
+            Addition addition = replaced.getAddition();
+
+            EntryPersisted persisted = new EntryPersisted(
+                    addition.getId(), addition.getRelId(), tempSnapshot.getType(), tempSnapshot.getTarget(),
+                    tempSnapshot.getExecutor(), expiryTime, executingTime, tempSnapshot.getReason(),
+                    tempSnapshot.getDataInternal(), null, null, false, null, 0
+            );
+            ((EntryWrapperImpl) entry).entry = persisted;
+
+            try {
+                for (Long replacedId : replaced.getReplacedIds()) {
+                    core.getCacheService().invalidateById(replacedId);
+                }
+                core.getCacheService().put(persisted);
+                core.getCacheService().invalidateAllQueryResults();
+            } catch (Exception cacheEx) {
+                log.warn("Cache update failed after atomic replace (entry ID {})", persisted.getId(), cacheEx);
+            }
+        } catch (IOException e) {
+            throw new RuntimeException("Failed to replace active entry", e);
+        }
+    }
+
+    @Override
+    public int withdrawAllActive(@NotNull UUID target, @NotNull String type, @NotNull UUID withdrawnBy,
+                                 @Nullable String withdrawReason) {
+        if (!core.isInitialized()) {
+            throw new IllegalStateException("SanctionManagerCore is not initialized");
+        }
+
+        Objects.requireNonNull(target, "target cannot be null");
+        Objects.requireNonNull(type, "type cannot be null");
+        Objects.requireNonNull(withdrawnBy, "withdrawnBy cannot be null");
+        if (type.trim().isEmpty()) {
+            throw new IllegalArgumentException("type cannot be empty");
+        }
+        core.getTypeManager().getType(type);
+
+        try {
+            IStorageService storage = core.getStorageService().getStorageService();
+            List<Long> withdrawnIds = storage.withdrawAllActiveRecords(
+                    target, type, new Date(), withdrawnBy, withdrawReason);
+            if (!withdrawnIds.isEmpty()) {
+                try {
+                    for (Long id : withdrawnIds) {
+                        core.getCacheService().invalidateById(id);
+                    }
+                    core.getCacheService().invalidateAllQueryResults();
+                } catch (Exception cacheEx) {
+                    log.warn("Cache update failed after withdrawing active entries for target {}", target, cacheEx);
+                }
+            }
+            return withdrawnIds.size();
+        } catch (IOException e) {
+            throw new RuntimeException("Failed to withdraw active entries", e);
+        }
+    }
+
     /**
      * {@inheritDoc}
      * <p>
@@ -495,7 +588,12 @@ public class EntryServiceCore implements EntryService {
     }
 
     /**
-     * {@inheritDoc}
+     * Marks a persisted entry as withdrawn and replaces the wrapper's delegate after storage succeeds.
+     *
+     * @param entry the wrapper holding the persisted entry
+     * @param withdrawnBy the user withdrawing the sanction
+     * @param withdrawReason the reason, or {@code null} if omitted
+     * @throws IllegalStateException if the Core is inactive or the entry is already withdrawn
      */
     @Override
     public void withdraw(@NotNull EntryWrapper entry, @NotNull UUID withdrawnBy, @Nullable String withdrawReason) {
@@ -559,7 +657,11 @@ public class EntryServiceCore implements EntryService {
     }
 
     /**
-     * {@inheritDoc}
+     * Replaces the withdrawal reason on an already withdrawn entry.
+     *
+     * @param entry the wrapper holding the withdrawn entry
+     * @param withdrawReason the new reason, or {@code null} to clear it
+     * @throws IllegalStateException if the Core is inactive or the entry has not been withdrawn
      */
     @Override
     public void updateWithdrawReason(@NotNull EntryWrapper entry, @Nullable String withdrawReason) {
@@ -671,7 +773,10 @@ public class EntryServiceCore implements EntryService {
     }
 
     /**
-     * {@inheritDoc}
+     * Deletes a non-withdrawn entry and invalidates cached results before clearing override references.
+     *
+     * @param id the global entry ID
+     * @throws EntryNotFoundException if the entry is absent or withdrawn
      */
     @Override
     public void delete(long id) {

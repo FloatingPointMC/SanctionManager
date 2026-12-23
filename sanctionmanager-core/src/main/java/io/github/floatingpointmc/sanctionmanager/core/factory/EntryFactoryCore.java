@@ -23,6 +23,12 @@ import java.util.UUID;
 public class EntryFactoryCore implements EntryFactory {
     private final @NotNull SanctionManagerCore core;
 
+    /**
+     * Binds the factory to the Core whose type registry validates new entries.
+     *
+     * @param core the Core being constructed
+     * @throws IllegalStateException if the Core is already initialized
+     */
     public EntryFactoryCore(@NotNull SanctionManagerCore core) {
         if (core.isInitialized()) {
             throw new IllegalStateException("SanctionManagerCore is already initialized");
@@ -36,8 +42,6 @@ public class EntryFactoryCore implements EntryFactory {
      * The type identifier is trimmed before lookup. The {@code data} object is stored without copying, and
      * {@code target} and {@code executor} are not null-checked.
      * </p>
-     *
-     * @throws IllegalStateException if the Core has never been initialized
      */
     @Override
     public @NotNull EntryWrapper create(
@@ -67,6 +71,12 @@ public class EntryFactoryCore implements EntryFactory {
         return new EntryWrapperImpl(new EntrySnapshot(entryType, target, executor, duration, reason, data));
     }
 
+    /**
+     * Creates an {@link EntryWrapperImpl} that initially delegates directly to the supplied entry.
+     *
+     * @param entry the initial delegate
+     * @return a new wrapper, even when the delegate is itself a wrapper
+     */
     @Override
     public @NotNull EntryWrapper wrap(@NotNull Entry entry) {
         return new EntryWrapperImpl(entry);

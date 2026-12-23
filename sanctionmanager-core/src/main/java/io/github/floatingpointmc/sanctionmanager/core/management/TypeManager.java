@@ -68,6 +68,11 @@ public class TypeManager {
         return types.get(type);
     }
 
+    /**
+     * Returns the registered types in the backing map's iteration order.
+     *
+     * @return an unmodifiable view of the registered types
+     */
     public @NotNull Collection<EntryType> getTypes() {
         return Collections.unmodifiableCollection(types.values());
     }

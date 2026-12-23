@@ -23,7 +23,7 @@ dependencies {
     api(project(":sanctionmanager-api"))
     implementation("com.zaxxer:HikariCP:4.0.3")
     runtimeOnly("com.mysql:mysql-connector-j:26.7.0")
-    runtimeOnly("org.mariadb.jdbc:mariadb-java-client:3.5.10")
+    runtimeOnly("org.mariadb.jdbc:mariadb-java-client:3.5.11")
     runtimeOnly("org.postgresql:postgresql:42.7.14")
     runtimeOnly("org.xerial:sqlite-jdbc:3.46.1.0")
     implementation("org.slf4j:slf4j-api:2.0.20")
@@ -95,5 +95,18 @@ signing {
 }
 
 tasks.test {
+    useJUnitPlatform()
+}
+
+val regressionTest by sourceSets.creating {
+    compileClasspath += sourceSets.main.get().output + configurations.testCompileClasspath.get()
+    runtimeClasspath += output + sourceSets.main.get().output + configurations.testRuntimeClasspath.get()
+}
+
+tasks.register<Test>("regressionTest") {
+    description = "Runs SanctionManager regression tests."
+    group = "verification"
+    testClassesDirs = regressionTest.output.classesDirs
+    classpath = regressionTest.runtimeClasspath
     useJUnitPlatform()
 }

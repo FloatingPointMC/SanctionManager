@@ -11,9 +11,10 @@ import org.jetbrains.annotations.NotNull;
  * Specifies the file path and page size for binary file persistence.
  * </p>
  * <p>
- * The constructor (Lombok-generated, taking {@code filePath} and {@code page} in that order) performs no
- * validation. The page size is validated when storage is initialized.
+ * The page size is validated when storage is initialized.
  * </p>
+ *
+ * @deprecated Use {@link DatabaseConfig} for new stores.
  */
 @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
 @Getter
@@ -28,6 +29,13 @@ public class BinaryFileConfig {
      */
     private final int page;
 
+    /**
+     * Configures a legacy binary store.
+     *
+     * @param filePath path to the storage file
+     * @param page page size in bytes, at least 512
+     * @return the binary storage settings
+     */
     public static @NotNull BinaryFileConfig of(@NotNull String filePath, int page) {
         return new BinaryFileConfig(filePath, page);
     }

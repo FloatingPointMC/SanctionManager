@@ -14,6 +14,10 @@ import java.sql.*;
 import java.util.*;
 import java.util.Date;
 
+/**
+ * MySQL and MariaDB storage using a shared parent table and a data table per entry type.
+ * Each insert writes both rows in one transaction.
+ */
 @RequiredArgsConstructor
 public class MySQL implements IDatabase {
     private final @NotNull SanctionManagerCore core;
@@ -67,9 +71,14 @@ public class MySQL implements IDatabase {
                     "rel_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT," +
                     "parent_id BIGINT UNSIGNED NOT NULL," +
                     "executor BINARY(16) NOT NULL," +
-                    "expiry_time DATETIME NULL," +
-                    "execution_time DATETIME NOT NULL," +
+                    "expiry_time DATETIME(3) NULL," +
+                    "execution_time DATETIME(3) NOT NULL," +
                     "status TINYINT NOT NULL," +
+                    "reason TEXT NULL," +
+                    "withdrawn_by BINARY(16) NULL," +
+                    "withdrawal_reason TEXT NULL," +
+                    "withdrawn_time DATETIME(3) NULL," +
+                    "overridden_by BIGINT UNSIGNED NULL," +
                     "PRIMARY KEY (rel_id)," +
                     "UNIQUE KEY uk_parent_id (parent_id)," +
                     "CONSTRAINT %s FOREIGN KEY (parent_id) " +
@@ -81,9 +90,14 @@ public class MySQL implements IDatabase {
                     "rel_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT," +
                     "parent_id BIGINT UNSIGNED NOT NULL," +
                     "executor BINARY(16) NOT NULL," +
-                    "expiry_time DATETIME NULL," +
-                    "execution_time DATETIME NOT NULL," +
+                    "expiry_time DATETIME(3) NULL," +
+                    "execution_time DATETIME(3) NOT NULL," +
                     "status TINYINT NOT NULL," +
+                    "reason TEXT NULL," +
+                    "withdrawn_by BINARY(16) NULL," +
+                    "withdrawal_reason TEXT NULL," +
+                    "withdrawn_time DATETIME(3) NULL," +
+                    "overridden_by BIGINT UNSIGNED NULL," +
                     "extra_data JSON NOT NULL," +
                     "PRIMARY KEY (rel_id)," +
                     "UNIQUE KEY uk_parent_id (parent_id)," +
@@ -351,11 +365,21 @@ public class MySQL implements IDatabase {
         expected.put("executor",
                 new ColumnDefinition("binary(16)", "NO", false));
         expected.put("expiry_time",
-                new ColumnDefinition("datetime", "YES", false));
+                new ColumnDefinition("datetime(3)", "YES", false));
         expected.put("execution_time",
-                new ColumnDefinition("datetime", "NO", false));
+                new ColumnDefinition("datetime(3)", "NO", false));
         expected.put("status",
                 new ColumnDefinition("tinyint", "NO", false));
+        expected.put("reason",
+                new ColumnDefinition("text", "YES", false));
+        expected.put("withdrawn_by",
+                new ColumnDefinition("binary(16)", "YES", false));
+        expected.put("withdrawal_reason",
+                new ColumnDefinition("text", "YES", false));
+        expected.put("withdrawn_time",
+                new ColumnDefinition("datetime(3)", "YES", false));
+        expected.put("overridden_by",
+                new ColumnDefinition("bigint unsigned", "YES", false));
 
         if (withExtraData) {
             expected.put("extra_data",
@@ -363,6 +387,8 @@ public class MySQL implements IDatabase {
         }
 
         Set<String> found = new HashSet<>();
+        boolean upgradeExpiryPrecision = false;
+        boolean upgradeExecutionPrecision = false;
 
         String sql =
                 "SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, EXTRA " +
@@ -388,6 +414,19 @@ public class MySQL implements IDatabase {
                         continue;
                     }
 
+                    // MariaDB reports JSON columns as their underlying LONGTEXT type.
+                    if ("extra_data".equals(name) && "longtext".equals(columnType)
+                            && connection.getMetaData().getDatabaseProductName().equalsIgnoreCase("MariaDB")) {
+                        columnType = "json";
+                    }
+                    // Upgrade legacy second-precision DATETIME columns to DATETIME(3).
+                    if ("expiry_time".equals(name) && "datetime".equals(columnType)) {
+                        upgradeExpiryPrecision = true;
+                        columnType = "datetime(3)";
+                    } else if ("execution_time".equals(name) && "datetime".equals(columnType)) {
+                        upgradeExecutionPrecision = true;
+                        columnType = "datetime(3)";
+                    }
                     checkEquals(errors, name + " type",
                             definition.name, columnType);
                     checkEquals(errors, name + " nullability",
@@ -403,6 +442,7 @@ public class MySQL implements IDatabase {
         }
 
         for (String name : expected.keySet()) {
+            if (isAutoMigratedColumn(name)) continue;
             checkRequiredColumn(errors, found, name);
         }
 
@@ -416,6 +456,30 @@ public class MySQL implements IDatabase {
                     "Invalid schema for " + tableName + ":\n - "
                             + String.join("\n - ", errors)
             );
+        }
+        // Upgrade legacy tables to include reason, withdrawal audit metadata, and millisecond precision.
+        try (Statement statement = connection.createStatement()) {
+            if (upgradeExpiryPrecision) {
+                statement.executeUpdate("ALTER TABLE " + tableName + " MODIFY COLUMN expiry_time DATETIME(3) NULL");
+            }
+            if (upgradeExecutionPrecision) {
+                statement.executeUpdate("ALTER TABLE " + tableName + " MODIFY COLUMN execution_time DATETIME(3) NOT NULL");
+            }
+            if (!found.contains("reason")) {
+                statement.executeUpdate("ALTER TABLE " + tableName + " ADD COLUMN reason TEXT NULL");
+            }
+            if (!found.contains("withdrawn_by")) {
+                statement.executeUpdate("ALTER TABLE " + tableName + " ADD COLUMN withdrawn_by BINARY(16) NULL");
+            }
+            if (!found.contains("withdrawal_reason")) {
+                statement.executeUpdate("ALTER TABLE " + tableName + " ADD COLUMN withdrawal_reason TEXT NULL");
+            }
+            if (!found.contains("withdrawn_time")) {
+                statement.executeUpdate("ALTER TABLE " + tableName + " ADD COLUMN withdrawn_time DATETIME(3) NULL");
+            }
+            if (!found.contains("overridden_by")) {
+                statement.executeUpdate("ALTER TABLE " + tableName + " ADD COLUMN overridden_by BIGINT UNSIGNED NULL");
+            }
         }
     }
 
@@ -551,19 +615,25 @@ public class MySQL implements IDatabase {
     }
 
 
+    private static boolean isAutoMigratedColumn(String name) {
+        return "reason".equals(name)
+                || "withdrawn_by".equals(name)
+                || "withdrawal_reason".equals(name)
+                || "withdrawn_time".equals(name)
+                || "overridden_by".equals(name);
+    }
+
     private static String normalize(String value) {
         return value == null
                 ? null
-                : value.trim().toLowerCase();
+                : value.trim().toLowerCase(Locale.ROOT)
+                        .replaceFirst("^(bigint|tinyint)\\([0-9]+\\)", "$1");
     }
 
     /**
-     * CF-01/CF-02 FIX: Returns relId counters.
-     * <p>
-     * Current implementation returns empty map because relId counters are not yet persisted to database.
-     * This allows Core initialization to complete. Counters will be managed in-memory by EntryServiceCore
-     * until full database persistence is implemented per CF-02.
-     * </p>
+     * Returns no counter metadata.
+     *
+     * @return an empty map
      */
     @Override
     public Map<String, Long> getTypeRelIdCounters() {
@@ -574,11 +644,7 @@ public class MySQL implements IDatabase {
     }
 
     /**
-     * CF-02 FIX: Updates relId counter (no-op until database persistence implemented).
-     * <p>
-     * Current implementation is a no-op. EntryServiceCore manages counters in-memory.
-     * Full implementation requires persisting to a metadata table per CF-02.
-     * </p>
+     * Ignores counter changes because this backend has no separate counter metadata.
      */
     @Override
     public void updateTypeRelIdCounter(String typeIdentifier, long nextRelId) {
@@ -587,10 +653,7 @@ public class MySQL implements IDatabase {
     }
 
     /**
-     * CF-02 FIX: Persists metadata (no-op until database persistence implemented).
-     * <p>
-     * Current implementation is a no-op. Full implementation requires a metadata table per CF-02.
-     * </p>
+     * Performs no writes because this backend has no separate counter metadata.
      */
     @Override
     public void persistMetadata() throws SQLException {
@@ -599,7 +662,7 @@ public class MySQL implements IDatabase {
     }
 
     /**
-     * Inserts a new entry and returns global and type-relative IDs.
+     * Inserts the parent row and the type-specific row in one transaction.
      */
     @Override
     public @NotNull Addition insert(@NotNull String typeName, @NotNull UUID target, @NotNull UUID executor,
@@ -648,17 +711,186 @@ public class MySQL implements IDatabase {
 
                 connection.commit();
                 return new Addition(parentId, relId);
-            } catch (SQLException e) {
-                connection.rollback();
+            } catch (SQLException | RuntimeException e) {
+                rollbackQuietly(connection, e);
                 throw e;
             } finally {
-                connection.setAutoCommit(true);
+                restoreAutoCommitQuietly(connection);
             }
         }
     }
 
     /**
-     * Retrieves entry by global ID.
+     * Atomically inserts a new entry and marks all currently active entries of the same target
+     * and type as withdrawn within a single transaction.
+     */
+    public @NotNull io.github.floatingpointmc.sanctionmanager.core.service.storage.ReplaceResult replaceActive(
+            @NotNull String typeName,
+            @NotNull UUID target,
+            @NotNull UUID executor,
+            @Nullable String reason,
+            @NotNull Date executingTime,
+            @Nullable Date expiryTime,
+            @Nullable JsonObject data,
+            @NotNull UUID withdrawnBy,
+            @Nullable String withdrawReason
+    ) throws SQLException {
+        String dataTableName = "sm_data_" + typeName;
+        Timestamp nowTs = new Timestamp(executingTime.getTime());
+        byte[] targetBytes = UUIDUtil.uuidToBytes(target);
+        try (Connection connection = dataSource.getConnection()) {
+            connection.setAutoCommit(false);
+            try {
+                List<Long> activeIds = lockActiveParentIds(connection, dataTableName, targetBytes, typeName, nowTs);
+                long parentId;
+                try (PreparedStatement pstmt = connection.prepareStatement(
+                        "INSERT INTO sm_parent (target, type) VALUES (?, ?)", Statement.RETURN_GENERATED_KEYS)) {
+                    pstmt.setBytes(1, targetBytes);
+                    pstmt.setString(2, typeName);
+                    pstmt.executeUpdate();
+                    try (ResultSet keys = pstmt.getGeneratedKeys()) {
+                        if (keys.next()) {
+                            parentId = keys.getLong(1);
+                        } else {
+                            throw new SQLException("Failed to retrieve generated parent ID");
+                        }
+                    }
+                }
+
+                String insertData = data == null ? INSERT : INSERT_EXTRA;
+                long relId;
+                try (PreparedStatement pstmt = connection.prepareStatement(String.format(insertData, dataTableName), Statement.RETURN_GENERATED_KEYS)) {
+                    pstmt.setLong(1, parentId);
+                    pstmt.setBytes(2, UUIDUtil.uuidToBytes(executor));
+                    pstmt.setTimestamp(3, expiryTime != null ? new Timestamp(expiryTime.getTime()) : null);
+                    pstmt.setTimestamp(4, nowTs);
+                    pstmt.setInt(5, 0);
+                    pstmt.setString(6, reason);
+                    if (data != null) {
+                        pstmt.setString(7, data.toString());
+                    }
+                    pstmt.executeUpdate();
+                    try (ResultSet keys = pstmt.getGeneratedKeys()) {
+                        if (keys.next()) {
+                            relId = keys.getLong(1);
+                        } else {
+                            throw new SQLException("Failed to retrieve generated relId");
+                        }
+                    }
+                }
+
+                if (!activeIds.isEmpty()) {
+                    withdrawParentsInTx(connection, dataTableName, activeIds, withdrawnBy, withdrawReason, nowTs);
+                }
+
+                connection.commit();
+                return new io.github.floatingpointmc.sanctionmanager.core.service.storage.ReplaceResult(
+                        new Addition(parentId, relId), activeIds);
+            } catch (SQLException | RuntimeException e) {
+                rollbackQuietly(connection, e);
+                throw e;
+            } finally {
+                restoreAutoCommitQuietly(connection);
+            }
+        }
+    }
+
+    /**
+     * Atomically withdraws all currently active entries for the given target and type.
+     */
+    public @NotNull List<Long> withdrawAllActive(
+            @NotNull UUID target,
+            @NotNull String typeName,
+            @NotNull Date now,
+            @NotNull UUID withdrawnBy,
+            @Nullable String withdrawReason
+    ) throws SQLException {
+        String dataTableName = "sm_data_" + typeName;
+        Timestamp nowTs = new Timestamp(now.getTime());
+        byte[] targetBytes = UUIDUtil.uuidToBytes(target);
+        try (Connection connection = dataSource.getConnection()) {
+            connection.setAutoCommit(false);
+            try {
+                List<Long> activeIds = lockActiveParentIds(connection, dataTableName, targetBytes, typeName, nowTs);
+                if (!activeIds.isEmpty()) {
+                    withdrawParentsInTx(connection, dataTableName, activeIds, withdrawnBy, withdrawReason, nowTs);
+                }
+                connection.commit();
+                return activeIds;
+            } catch (SQLException | RuntimeException e) {
+                rollbackQuietly(connection, e);
+                throw e;
+            } finally {
+                restoreAutoCommitQuietly(connection);
+            }
+        }
+    }
+
+    private List<Long> lockActiveParentIds(
+            Connection connection, String dataTableName, byte[] targetBytes, String typeName, Timestamp nowTs
+    ) throws SQLException {
+        List<Long> activeIds = new ArrayList<Long>();
+        String selectSql = "SELECT sp.id FROM sm_parent sp " +
+                "INNER JOIN " + dataTableName + " sd ON sp.id = sd.parent_id " +
+                "WHERE sp.target = ? AND sp.type = ? " +
+                "AND (sd.status & 3) = 0 " +
+                "AND (sd.expiry_time IS NULL OR sd.expiry_time > ?) " +
+                "ORDER BY sp.id ASC FOR UPDATE";
+        try (PreparedStatement pstmt = connection.prepareStatement(selectSql)) {
+            pstmt.setBytes(1, targetBytes);
+            pstmt.setString(2, typeName);
+            pstmt.setTimestamp(3, nowTs);
+            try (ResultSet rs = pstmt.executeQuery()) {
+                while (rs.next()) {
+                    activeIds.add(rs.getLong(1));
+                }
+            }
+        }
+        return activeIds;
+    }
+
+    private void withdrawParentsInTx(
+            Connection connection, String dataTableName, List<Long> parentIds,
+            UUID withdrawnBy, @Nullable String withdrawReason, Timestamp withdrawnTime
+    ) throws SQLException {
+        String updateSql = "UPDATE " + dataTableName +
+                " SET status = status | 1, withdrawn_by = ?, withdrawal_reason = ?, withdrawn_time = ? " +
+                "WHERE parent_id = ?";
+        byte[] withdrawnByBytes = UUIDUtil.uuidToBytes(withdrawnBy);
+        try (PreparedStatement pstmt = connection.prepareStatement(updateSql)) {
+            for (Long id : parentIds) {
+                pstmt.setBytes(1, withdrawnByBytes);
+                pstmt.setString(2, withdrawReason);
+                pstmt.setTimestamp(3, withdrawnTime);
+                pstmt.setLong(4, id);
+                pstmt.addBatch();
+            }
+            pstmt.executeBatch();
+        }
+    }
+
+    private static void rollbackQuietly(Connection connection, Throwable primary) {
+        try {
+            connection.rollback();
+        } catch (SQLException rollbackEx) {
+            primary.addSuppressed(rollbackEx);
+        }
+    }
+
+    private static void restoreAutoCommitQuietly(Connection connection) {
+        try {
+            connection.setAutoCommit(true);
+        } catch (SQLException ignored) {
+            // Connection will be discarded/validated by the pool if unusable.
+        }
+    }
+
+    /**
+     * Looks up a sanction by its global ID.
+     *
+     * @param id the parent row ID
+     * @return the entry, or an empty optional if the ID is absent
+     * @throws SQLException if the entry cannot be read
      */
     public Optional<io.github.floatingpointmc.sanctionmanager.core.model.EntryPersisted> getEntryById(long id) throws SQLException {
         String query = "SELECT sp.id, sp.target, sp.type FROM sm_parent sp WHERE sp.id = ?";
@@ -675,25 +907,92 @@ public class MySQL implements IDatabase {
     }
 
     /**
-     * Queries entries by target UUID.
+     * Lists sanctions issued to a target, regardless of state, using one join query per registered type.
+     *
+     * @param target the sanctioned entity
+     * @return matching entries in ascending global ID order
+     * @throws SQLException if the entries cannot be read
      */
     public List<io.github.floatingpointmc.sanctionmanager.core.model.EntryPersisted> queryByTarget(@NotNull UUID target) throws SQLException {
         List<io.github.floatingpointmc.sanctionmanager.core.model.EntryPersisted> results = new ArrayList<>();
-        String query = "SELECT sp.id, sp.target, sp.type FROM sm_parent sp WHERE sp.target = ? ORDER BY sp.id ASC";
-        try (Connection connection = dataSource.getConnection();
-             PreparedStatement pstmt = connection.prepareStatement(query)) {
-            pstmt.setBytes(1, UUIDUtil.uuidToBytes(target));
-            try (ResultSet rs = pstmt.executeQuery()) {
-                while (rs.next()) {
-                    results.add(buildEntry(rs, connection));
+        byte[] targetBytes = UUIDUtil.uuidToBytes(target);
+        try (Connection connection = dataSource.getConnection()) {
+            for (EntryType type : core.getTypeManager().getTypes()) {
+                String typeId = type.getIdentifier();
+                String dataTableName = "sm_data_" + typeId;
+                String query = "SELECT sp.id, sp.target, sp.type, sd.rel_id, sd.executor, sd.expiry_time, " +
+                        "sd.execution_time, sd.status, sd.reason, sd.withdrawn_by, sd.withdrawal_reason, " +
+                        "sd.withdrawn_time, sd.overridden_by" +
+                        (type.withExtraData() ? ", sd.extra_data" : "") +
+                        " FROM sm_parent sp INNER JOIN " + dataTableName + " sd ON sp.id = sd.parent_id " +
+                        "WHERE sp.target = ? AND sp.type = ? ORDER BY sp.id ASC";
+                try (PreparedStatement pstmt = connection.prepareStatement(query)) {
+                    pstmt.setBytes(1, targetBytes);
+                    pstmt.setString(2, typeId);
+                    try (ResultSet rs = pstmt.executeQuery()) {
+                        while (rs.next()) {
+                            long id = rs.getLong("id");
+                            results.add(resultSetToEntry(id, target, typeId, rs));
+                        }
+                    }
                 }
             }
         }
+        results.sort(Comparator.comparingLong(io.github.floatingpointmc.sanctionmanager.core.model.EntryPersisted::getId));
         return results;
     }
 
     /**
-     * Queries entries by type and type-relative ID.
+     * Queries the latest active entry across the given types using one indexed query per type.
+     */
+    public Optional<io.github.floatingpointmc.sanctionmanager.core.model.EntryPersisted> queryLatestActive(
+            @NotNull UUID target, @NotNull Collection<String> typeIds, @NotNull Date now
+    ) throws SQLException {
+        io.github.floatingpointmc.sanctionmanager.core.model.EntryPersisted best = null;
+        byte[] targetBytes = UUIDUtil.uuidToBytes(target);
+        Timestamp nowTs = new Timestamp(now.getTime());
+        try (Connection connection = dataSource.getConnection()) {
+            for (String typeId : typeIds) {
+                EntryType type = core.getTypeManager().getType(typeId);
+                if (type == null) continue;
+                String dataTableName = "sm_data_" + typeId;
+                String query = "SELECT sp.id, sd.rel_id, sd.executor, sd.expiry_time, sd.execution_time, " +
+                        "sd.status, sd.reason, sd.withdrawn_by, sd.withdrawal_reason, sd.withdrawn_time, sd.overridden_by" +
+                        (type.withExtraData() ? ", sd.extra_data" : "") +
+                        " FROM sm_parent sp INNER JOIN " + dataTableName + " sd ON sp.id = sd.parent_id " +
+                        "WHERE sp.target = ? AND sp.type = ? " +
+                        "AND (sd.status & 3) = 0 " +
+                        "AND (sd.expiry_time IS NULL OR sd.expiry_time > ?) " +
+                        "ORDER BY sd.execution_time DESC, sp.id DESC LIMIT 1";
+                try (PreparedStatement pstmt = connection.prepareStatement(query)) {
+                    pstmt.setBytes(1, targetBytes);
+                    pstmt.setString(2, typeId);
+                    pstmt.setTimestamp(3, nowTs);
+                    try (ResultSet rs = pstmt.executeQuery()) {
+                        if (rs.next()) {
+                            io.github.floatingpointmc.sanctionmanager.core.model.EntryPersisted candidate =
+                                    resultSetToEntry(rs.getLong("id"), target, typeId, rs);
+                            if (best == null
+                                    || candidate.getExecutingTime().after(best.getExecutingTime())
+                                    || (candidate.getExecutingTime().equals(best.getExecutingTime())
+                                    && candidate.getId() > best.getId())) {
+                                best = candidate;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return Optional.ofNullable(best);
+    }
+
+    /**
+     * Looks up a sanction in the data table for the given type.
+     *
+     * @param typeId the registered type identifier
+     * @param relId the identifier within that type
+     * @return matching entries, or an empty list if the ID is absent
+     * @throws SQLException if the entries cannot be read
      */
     public List<io.github.floatingpointmc.sanctionmanager.core.model.EntryPersisted> queryByTypeAndRelId(@NotNull String typeId, long relId) throws SQLException {
         List<io.github.floatingpointmc.sanctionmanager.core.model.EntryPersisted> results = new ArrayList<>();
@@ -715,7 +1014,10 @@ public class MySQL implements IDatabase {
     }
 
     /**
-     * Queries all entries.
+     * Loads all sanctions, including withdrawn and expired entries.
+     *
+     * @return all entries in ascending global ID order
+     * @throws SQLException if the entries cannot be read
      */
     public List<io.github.floatingpointmc.sanctionmanager.core.model.EntryPersisted> queryAll() throws SQLException {
         List<io.github.floatingpointmc.sanctionmanager.core.model.EntryPersisted> results = new ArrayList<>();
@@ -731,13 +1033,23 @@ public class MySQL implements IDatabase {
     }
 
     /**
-     * Updates entry record.
+     * Persists the withdrawal state, withdrawal metadata, override flag, and overriding entry ID.
+     *
+     * @param typeId           the registered type identifier
+     * @param parentId         the global entry ID
+     * @param withdrawnBy      a non-null UUID sets the withdrawal flag and records the withdrawer
+     * @param withdrawalReason the withdrawal reason
+     * @param overridden       whether to set the override flag
+     * @param overriddenBy     the overriding entry ID, or {@code null}
+     * @throws SQLException if the update fails
      */
     public void updateEntry(@NotNull String typeId, long parentId, @Nullable UUID withdrawnBy,
                            @Nullable String withdrawalReason, boolean overridden,
                            @Nullable Long overriddenBy) throws SQLException {
         String dataTableName = "sm_data_" + typeId;
-        String query = "UPDATE " + dataTableName + " SET status = ? WHERE parent_id = ?";
+        String query = "UPDATE " + dataTableName +
+                " SET status = ?, withdrawn_by = ?, withdrawal_reason = ?, withdrawn_time = ?, overridden_by = ? " +
+                "WHERE parent_id = ?";
 
         try (Connection connection = dataSource.getConnection();
              PreparedStatement pstmt = connection.prepareStatement(query)) {
@@ -746,13 +1058,30 @@ public class MySQL implements IDatabase {
             if (overridden) status |= 2;
 
             pstmt.setInt(1, status);
-            pstmt.setLong(2, parentId);
+            if (withdrawnBy != null) {
+                pstmt.setBytes(2, UUIDUtil.uuidToBytes(withdrawnBy));
+                pstmt.setString(3, withdrawalReason);
+                pstmt.setTimestamp(4, new Timestamp(System.currentTimeMillis()));
+            } else {
+                pstmt.setNull(2, Types.BINARY);
+                pstmt.setNull(3, Types.VARCHAR);
+                pstmt.setNull(4, Types.TIMESTAMP);
+            }
+            if (overriddenBy != null) {
+                pstmt.setLong(5, overriddenBy);
+            } else {
+                pstmt.setNull(5, Types.BIGINT);
+            }
+            pstmt.setLong(6, parentId);
             pstmt.executeUpdate();
         }
     }
 
     /**
-     * Deletes entry by global ID.
+     * Deletes the parent row for a sanction. A missing ID has no effect.
+     *
+     * @param id the global entry ID
+     * @throws SQLException if the deletion fails
      */
     public void deleteEntry(long id) throws SQLException {
         String query = "DELETE FROM sm_parent WHERE id = ?";
@@ -772,7 +1101,8 @@ public class MySQL implements IDatabase {
         String typeId = parentRs.getString("type");
 
         String dataTableName = "sm_data_" + typeId;
-        String dataQuery = "SELECT rel_id, executor, expiry_time, execution_time, status, reason" +
+        String dataQuery = "SELECT rel_id, executor, expiry_time, execution_time, status, reason, " +
+                "withdrawn_by, withdrawal_reason, withdrawn_time, overridden_by" +
                 (core.getTypeManager().getType(typeId).withExtraData() ? ", extra_data" : "") +
                 " FROM " + dataTableName + " WHERE parent_id = ? LIMIT 1";
 
@@ -813,6 +1143,11 @@ public class MySQL implements IDatabase {
 
         boolean isWithdrawn = (status & 1) != 0;
         boolean isOverridden = (status & 2) != 0;
+        byte[] withdrawnByBytes = rs.getBytes("withdrawn_by");
+        UUID withdrawnBy = withdrawnByBytes != null ? UUIDUtil.bytesToUuid(withdrawnByBytes) : null;
+        String withdrawalReason = rs.getString("withdrawal_reason");
+        Object overriddenByObj = rs.getObject("overridden_by");
+        Long overriddenBy = overriddenByObj != null ? rs.getLong("overridden_by") : null;
 
         return new io.github.floatingpointmc.sanctionmanager.core.model.EntryPersisted(
                 id, relId,
@@ -820,15 +1155,20 @@ public class MySQL implements IDatabase {
                 target, executor,
                 expiryTime, executionTime,
                 reason, data,
-                isWithdrawn ? executor : null,
-                null,
+                withdrawnBy,
+                withdrawalReason,
+                isWithdrawn,
                 isOverridden,
-                null,
+                overriddenBy,
                 0
         );
     }
 
-    @RequiredArgsConstructor
+    /**
+ * MySQL and MariaDB storage using a shared parent table and a data table per entry type.
+ * Each insert writes both rows in one transaction.
+ */
+@RequiredArgsConstructor
     private static class ColumnDefinition {
         private final String name, nullability;
         private final boolean autoIncrement;

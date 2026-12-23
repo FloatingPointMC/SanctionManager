@@ -75,6 +75,7 @@ public final class Credential implements AutoCloseable {
         try {
             consumer.accept(temporary);
         } finally {
+            Arrays.fill(temporary, '\0');
             close();
         }
     }

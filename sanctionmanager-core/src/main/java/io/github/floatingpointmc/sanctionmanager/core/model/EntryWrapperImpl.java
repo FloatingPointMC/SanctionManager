@@ -31,7 +31,9 @@ public class EntryWrapperImpl implements EntryWrapper {
     public Entry entry;
 
     /**
-     * {@inheritDoc}
+     * Reads the global ID from the current delegate.
+     *
+     * @throws IllegalStateException if the delegate is still pending
      */
     @Override
     public long getId() {
@@ -39,7 +41,9 @@ public class EntryWrapperImpl implements EntryWrapper {
     }
 
     /**
-     * {@inheritDoc}
+     * Reads the type-relative ID from the current delegate.
+     *
+     * @throws IllegalStateException if the delegate is still pending
      */
     @Override
     public long getRelId() {
@@ -47,7 +51,7 @@ public class EntryWrapperImpl implements EntryWrapper {
     }
 
     /**
-     * {@inheritDoc}
+     * Reads the registered entry type from the current delegate.
      */
     @Override
     public @NotNull EntryType getType() {
@@ -55,7 +59,7 @@ public class EntryWrapperImpl implements EntryWrapper {
     }
 
     /**
-     * {@inheritDoc}
+     * Reads the sanctioned entity from the current delegate.
      */
     @Override
     public @NotNull UUID getTarget() {
@@ -63,7 +67,7 @@ public class EntryWrapperImpl implements EntryWrapper {
     }
 
     /**
-     * {@inheritDoc}
+     * Reads the issuer of the sanction from the current delegate.
      */
     @Override
     public @NotNull UUID getExecutor() {
@@ -71,7 +75,9 @@ public class EntryWrapperImpl implements EntryWrapper {
     }
 
     /**
-     * {@inheritDoc}
+     * Reads the execution timestamp from the current delegate.
+     *
+     * @throws IllegalStateException if the delegate is still pending
      */
     @Override
     public @NotNull Date getExecutingTime() {
@@ -79,7 +85,7 @@ public class EntryWrapperImpl implements EntryWrapper {
     }
 
     /**
-     * {@inheritDoc}
+     * Reports the sanction reason, or {@code null} if absent.
      */
     @Override
     public @Nullable String getReason() {
@@ -87,7 +93,9 @@ public class EntryWrapperImpl implements EntryWrapper {
     }
 
     /**
-     * {@inheritDoc}
+     * Reports the expiry timestamp, or {@code null} for a permanent sanction.
+     *
+     * @throws IllegalStateException if the delegate is still pending
      */
     @Override
     public @Nullable Date getExpiryTime() {
@@ -95,7 +103,9 @@ public class EntryWrapperImpl implements EntryWrapper {
     }
 
     /**
-     * {@inheritDoc}
+     * Reports the withdrawing user, or {@code null} if the entry has not been withdrawn.
+     *
+     * @throws IllegalStateException if the delegate is still pending
      */
     @Override
     public @Nullable UUID getWithdrawnBy() {
@@ -103,7 +113,9 @@ public class EntryWrapperImpl implements EntryWrapper {
     }
 
     /**
-     * {@inheritDoc}
+     * Reports the withdrawal reason, or {@code null} if absent.
+     *
+     * @throws IllegalStateException if the delegate is still pending
      */
     @Override
     public @Nullable String getWithdrawalReason() {
@@ -111,7 +123,9 @@ public class EntryWrapperImpl implements EntryWrapper {
     }
 
     /**
-     * {@inheritDoc}
+     * Reports whether the entry has been withdrawn.
+     *
+     * @throws IllegalStateException if the delegate is still pending
      */
     @Override
     public boolean isWithdrawn() {
@@ -119,7 +133,9 @@ public class EntryWrapperImpl implements EntryWrapper {
     }
 
     /**
-     * {@inheritDoc}
+     * Reports whether the entry has been overridden.
+     *
+     * @throws IllegalStateException if the delegate is still pending
      */
     @Override
     public boolean isOverridden() {
@@ -127,7 +143,9 @@ public class EntryWrapperImpl implements EntryWrapper {
     }
 
     /**
-     * {@inheritDoc}
+     * Reports the overriding entry ID, or {@code null} if absent.
+     *
+     * @throws IllegalStateException if the delegate is still pending
      */
     @Override
     public @Nullable Long getOverriddenBy() {
@@ -135,13 +153,20 @@ public class EntryWrapperImpl implements EntryWrapper {
     }
 
     /**
-     * {@inheritDoc}
+     * Reads a copy of the type-specific JSON data from the current delegate.
+     *
+     * @throws IllegalStateException if the entry has no extra data
      */
     @Override
     public @NotNull JsonObject getData() {
         return entry.getData();
     }
 
+    /**
+     * Follows nested {@code EntryWrapperImpl} delegates without making a copy.
+     *
+     * @return the first delegate that is not an {@code EntryWrapperImpl}
+     */
     public Entry unwrap() {
         if (entry instanceof EntryWrapperImpl) {
             return ((EntryWrapperImpl) entry).unwrap();

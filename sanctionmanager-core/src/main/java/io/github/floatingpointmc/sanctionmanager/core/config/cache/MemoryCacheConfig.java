@@ -25,6 +25,13 @@ public class MemoryCacheConfig {
      */
     private final int queryCapacity;
 
+    /**
+     * Sets independent limits for the two in-memory caches.
+     *
+     * @param entryCapacity maximum number of cached entries, greater than zero
+     * @param queryCapacity maximum number of cached query results, greater than zero
+     * @return the in-memory cache settings
+     */
     public static @NotNull MemoryCacheConfig of(int entryCapacity, int queryCapacity) {
         return new MemoryCacheConfig(entryCapacity, queryCapacity);
     }

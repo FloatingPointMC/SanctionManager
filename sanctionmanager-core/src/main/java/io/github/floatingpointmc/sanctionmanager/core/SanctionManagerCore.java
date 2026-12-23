@@ -44,6 +44,7 @@ public class SanctionManagerCore implements SanctionManager {
      * Creates a new SanctionManagerCore instance and constructs its services.
      *
      * @param config the Core configuration
+     * @param entryTypes the types to register before storage initialization
      * @throws IllegalArgumentException if the cache configuration is invalid (see {@link CacheService})
      */
     SanctionManagerCore(@NotNull CoreConfig config, @NotNull List<EntryType> entryTypes) {
@@ -67,7 +68,7 @@ public class SanctionManagerCore implements SanctionManager {
      * resources are released.
      * </p>
      * <p>
-     * CF-03 FIX: Always clears state and closes cache even if storage shutdown fails.
+     * If storage shutdown throws an IOException, the Core still clears the API and attempts to close the cache.
      * </p>
      *
      * @throws IOException if storage shutdown fails
@@ -105,7 +106,10 @@ public class SanctionManagerCore implements SanctionManager {
     }
 
     /**
-     * {@inheritDoc}
+     * Returns the service for querying and modifying sanctions.
+     *
+     * @return the current EntryService instance
+     * @throws IllegalStateException if the Core has been shut down
      */
     @Override
     public @NotNull EntryService getEntryService() {
@@ -116,7 +120,10 @@ public class SanctionManagerCore implements SanctionManager {
     }
 
     /**
-     * {@inheritDoc}
+     * Returns the factory bound to the type registry.
+     *
+     * @return the current EntryFactory instance
+     * @throws IllegalStateException if the Core has been shut down
      */
     @Override
     public @NotNull EntryFactory getEntryFactory() {
@@ -130,6 +137,7 @@ public class SanctionManagerCore implements SanctionManager {
      * Gets the storage service facade.
      *
      * @return the storage service
+     * @throws IllegalStateException if the Core is shut down
      */
     public @NotNull StorageService getStorageService() {
         if (!initialized) {
@@ -139,9 +147,10 @@ public class SanctionManagerCore implements SanctionManager {
     }
 
     /**
-     * Gets the cache service. Unlike the other service getters, this does not check initialization.
+     * Gets the cache service for the active Core.
      *
      * @return the cache service
+     * @throws IllegalStateException if the Core is shut down
      */
     public @NotNull CacheService getCacheService() {
         if (!initialized) {

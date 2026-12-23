@@ -10,18 +10,19 @@ import java.util.Date;
 import java.util.UUID;
 
 /**
- * Database backend interface for sanction persistence.
- * CF-01/CF-02 FIX: Added metadata persistence methods.
+ * SQL persistence operations shared by database backends.
+ * Initialize the schema before inserting entries or accessing counter metadata.
  */
 public interface IDatabase {
     /**
      * Initializes database schema (creates tables if needed, validates structure).
+     *
+     * @throws SQLException if the database operation fails
      */
     void initialize() throws SQLException;
 
     /**
      * Retrieves per-type relId counters from the database.
-     * CF-01/CF-02 FIX: Required for Core initialization.
      *
      * @return map of type identifier to next relId value
      */
@@ -29,7 +30,6 @@ public interface IDatabase {
 
     /**
      * Updates the relId counter for a specific type.
-     * CF-02 FIX: Required for relId persistence.
      *
      * @param typeIdentifier the type identifier
      * @param nextRelId the next relId to assign
@@ -38,9 +38,23 @@ public interface IDatabase {
 
     /**
      * Persists metadata (counters, type mappings) to database.
-     * CF-02 FIX: Required for durable relId counters.
+     *
+     * @throws SQLException if the database operation fails
      */
     void persistMetadata() throws SQLException;
 
+    /**
+     * Inserts a sanction and assigns its global and type-relative identifiers.
+     *
+     * @param typeName the registered type identifier used to select the data table
+     * @param target the sanctioned entity
+     * @param executor the issuer of the sanction
+     * @param reason the reason for the sanction, or {@code null}
+     * @param executingTime the time the sanction takes effect
+     * @param expiryTime the expiration time, or {@code null} for a permanent sanction
+     * @param data type-specific JSON data, or {@code null} when absent
+     * @return the identifiers assigned to the inserted entry
+     * @throws SQLException if the insert fails or the generated keys cannot be read
+     */
     @NotNull Addition insert(@NotNull String typeName, @NotNull UUID target, @NotNull UUID executor, @Nullable String reason, @NotNull Date executingTime, @Nullable Date expiryTime, @Nullable JsonObject data) throws SQLException;
 }

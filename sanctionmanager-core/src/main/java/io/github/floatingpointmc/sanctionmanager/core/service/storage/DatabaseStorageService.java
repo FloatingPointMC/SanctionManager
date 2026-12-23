@@ -22,12 +22,9 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * Placeholder storage service for a future database backend.
- * <p>
- * Database persistence is not implemented. Every operation except {@link #shutdown()} throws
- * {@code UnsupportedOperationException}; {@link #shutdown()} is a no-op. The constructor
- * (Lombok-generated) only stores the Core and configuration.
- * </p>
+ * Manages the JDBC connection pool and delegates storage operations to the backend
+ * selected by the JDBC URL. Call {@link #initialize()} before accessing records
+ * and {@link #shutdown()} to release the pool.
  */
 @RequiredArgsConstructor
 public class DatabaseStorageService implements IStorageService {
@@ -37,10 +34,11 @@ public class DatabaseStorageService implements IStorageService {
     private @Nullable IDatabase database;
 
     /**
-     * Initializes the database storage implementation.
-     * <p>
-     * CF-03 FIX: Cleanup resources on any initialization failure.
-     * </p>
+     * Creates the pool and initializes the database schema.
+     * If initialization fails, the temporary pool is closed before the failure is propagated.
+     *
+     * @throws IllegalArgumentException if the database type or pool settings are invalid
+     * @throws UnsupportedOperationException if PostgreSQL is selected
      */
     @SneakyThrows
     @Override
@@ -56,6 +54,8 @@ public class DatabaseStorageService implements IStorageService {
             config.setDataSource(dataSource);
             config.setPoolName("SanctionManager-HikariCP-" + type);
             config.setMaximumPoolSize(databaseConfig.getMaximumPoolSize());
+            config.setConnectionTimeout(3000L);
+            config.setValidationTimeout(1000L);
             tempDataSource = new HikariDataSource(config);
             Class<? extends IDatabase> iDatabase = type.getDatabaseClass();
             database = iDatabase.getDeclaredConstructor(SanctionManagerCore.class, HikariDataSource.class).newInstance(core, tempDataSource);
@@ -91,6 +91,75 @@ public class DatabaseStorageService implements IStorageService {
         }
     }
 
+    @Override
+    public @NotNull ReplaceResult replaceActiveRecords(@NotNull EntrySnapshot entry, @NotNull Date executingTime,
+                                                       @Nullable Date expiryTime, @NotNull UUID withdrawnBy,
+                                                       @Nullable String withdrawReason) throws IOException {
+        if (database == null) {
+            throw new IllegalStateException("Database not initialized");
+        }
+        try {
+            if (database instanceof io.github.floatingpointmc.sanctionmanager.core.storage.sql.database.SQLite) {
+                return ((io.github.floatingpointmc.sanctionmanager.core.storage.sql.database.SQLite) database).replaceActive(
+                        entry.getType().getIdentifier(), entry.getTarget(), entry.getExecutor(),
+                        entry.getReason(), executingTime, expiryTime, entry.getDataInternal(),
+                        withdrawnBy, withdrawReason);
+            } else if (database instanceof io.github.floatingpointmc.sanctionmanager.core.storage.sql.database.MySQL) {
+                return ((io.github.floatingpointmc.sanctionmanager.core.storage.sql.database.MySQL) database).replaceActive(
+                        entry.getType().getIdentifier(), entry.getTarget(), entry.getExecutor(),
+                        entry.getReason(), executingTime, expiryTime, entry.getDataInternal(),
+                        withdrawnBy, withdrawReason);
+            } else {
+                throw new IOException("Unsupported database implementation");
+            }
+        } catch (SQLException e) {
+            throw new IOException("Failed to replace active records", e);
+        }
+    }
+
+    @Override
+    public @NotNull List<Long> withdrawAllActiveRecords(@NotNull UUID target, @NotNull String typeId, @NotNull Date now,
+                                                        @NotNull UUID withdrawnBy, @Nullable String withdrawReason) throws IOException {
+        if (database == null) {
+            throw new IllegalStateException("Database not initialized");
+        }
+        try {
+            if (database instanceof io.github.floatingpointmc.sanctionmanager.core.storage.sql.database.SQLite) {
+                return ((io.github.floatingpointmc.sanctionmanager.core.storage.sql.database.SQLite) database).withdrawAllActive(
+                        target, typeId, now, withdrawnBy, withdrawReason);
+            } else if (database instanceof io.github.floatingpointmc.sanctionmanager.core.storage.sql.database.MySQL) {
+                return ((io.github.floatingpointmc.sanctionmanager.core.storage.sql.database.MySQL) database).withdrawAllActive(
+                        target, typeId, now, withdrawnBy, withdrawReason);
+            } else {
+                throw new IOException("Unsupported database implementation");
+            }
+        } catch (SQLException e) {
+            throw new IOException("Failed to withdraw active records", e);
+        }
+    }
+
+    @Override
+    public @NotNull Optional<EntryPersisted> queryLatestActive(@NotNull UUID target,
+                                                               @NotNull java.util.Collection<String> typeIds,
+                                                               @NotNull Date now) throws IOException {
+        if (database == null) {
+            throw new IllegalStateException("Database not initialized");
+        }
+        try {
+            if (database instanceof io.github.floatingpointmc.sanctionmanager.core.storage.sql.database.SQLite) {
+                return ((io.github.floatingpointmc.sanctionmanager.core.storage.sql.database.SQLite) database).queryLatestActive(
+                        target, typeIds, now);
+            } else if (database instanceof io.github.floatingpointmc.sanctionmanager.core.storage.sql.database.MySQL) {
+                return ((io.github.floatingpointmc.sanctionmanager.core.storage.sql.database.MySQL) database).queryLatestActive(
+                        target, typeIds, now);
+            } else {
+                throw new IOException("Unsupported database implementation");
+            }
+        } catch (SQLException e) {
+            throw new IOException("Failed to query latest active record", e);
+        }
+    }
+
     /**
      * {@inheritDoc}
      */
@@ -100,6 +169,7 @@ public class DatabaseStorageService implements IStorageService {
             throw new IllegalStateException("Database not initialized");
         }
         try {
+
             if (database instanceof io.github.floatingpointmc.sanctionmanager.core.storage.sql.database.SQLite) {
                 return ((io.github.floatingpointmc.sanctionmanager.core.storage.sql.database.SQLite) database).getEntryById(id);
             } else if (database instanceof io.github.floatingpointmc.sanctionmanager.core.storage.sql.database.MySQL) {
@@ -176,7 +246,12 @@ public class DatabaseStorageService implements IStorageService {
     }
 
     /**
-     * {@inheritDoc}
+     * Writes the withdrawal and override flags. The current SQL backends leave the extra data,
+     * withdrawal details and overriding entry ID unchanged.
+     *
+     * @param entry the persisted entry whose flags should be stored
+     * @throws IOException if the status update fails
+     * @throws IllegalStateException if the database has not been initialized
      */
     @Override
     public void updateRecord(EntryPersisted entry) throws IOException {
@@ -226,7 +301,7 @@ public class DatabaseStorageService implements IStorageService {
     /**
      * {@inheritDoc}
      * <p>
-     * No-op, since this implementation holds no resources.
+     * Closes the connection pool if initialization succeeded.
      * </p>
      */
     @Override
@@ -238,9 +313,8 @@ public class DatabaseStorageService implements IStorageService {
 
     /**
      * {@inheritDoc}
-     * <p>
-     * CF-01 FIX: Delegates to database implementation.
-     * </p>
+     *
+     * @throws IllegalStateException if the database has not been initialized
      */
     @Override
     public java.util.Map<String, Long> getTypeRelIdCounters() {
@@ -252,9 +326,8 @@ public class DatabaseStorageService implements IStorageService {
 
     /**
      * {@inheritDoc}
-     * <p>
-     * CF-01 FIX: Delegates to database implementation.
-     * </p>
+     *
+     * @throws IllegalStateException if the database has not been initialized
      */
     @Override
     public void updateTypeRelIdCounter(String typeIdentifier, long nextRelId) {
@@ -266,9 +339,8 @@ public class DatabaseStorageService implements IStorageService {
 
     /**
      * {@inheritDoc}
-     * <p>
-     * CF-01 FIX: Delegates to database implementation.
-     * </p>
+     *
+     * @throws IllegalStateException if the database has not been initialized
      */
     @Override
     public void persistMetadata() throws IOException {
@@ -282,6 +354,9 @@ public class DatabaseStorageService implements IStorageService {
         }
     }
 
+    /**
+     * Returns the database service name used in lifecycle logs.
+     */
     @Override
     public String toString() {
         return "DatabaseService";

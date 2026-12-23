@@ -35,9 +35,9 @@ public class Superblock {
     public long committedLsn;
     /** Reserved flags; unused (0). */
     public int flags;
-    /** Type ID mapping: type identifier -> numeric ID. Not null after deserialization. */
+    /** Maps each type identifier to its numeric ID. Not null after deserialization. */
     public java.util.Map<String, Integer> typeIdMap;
-    /** Per-type relId counters: type identifier -> next relId. Not null after deserialization. */
+    /** Maps each type identifier to its next relative ID. Not null after deserialization. */
     public java.util.Map<String, Long> typeRelIdCounters;
 
     /**

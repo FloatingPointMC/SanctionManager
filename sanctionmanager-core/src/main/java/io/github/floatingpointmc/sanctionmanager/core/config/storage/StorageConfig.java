@@ -7,18 +7,14 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * Configuration for the storage layer.
- * <p>
- * This configuration determines whether entries are persisted to a database or binary file format.
- * The configuration for the selected storage mode is always non-null. The other configuration may also be
- * set, in which case it is ignored.
- * </p>
+ * Selects one persistence backend and holds its settings.
+ * The configuration for the unused backend is {@code null}.
  */
 @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
 @Getter
 public final class StorageConfig {
     /**
-     * Whether database storage is enabled. Database storage is not implemented.
+     * Whether database storage is enabled.
      */
     private final boolean usingDatabase;
     /**
@@ -31,11 +27,24 @@ public final class StorageConfig {
      */
     private final @Nullable DatabaseConfig databaseConfig;
 
+    /**
+     * Selects the legacy binary file backend.
+     *
+     * @param binaryFileConfig file location and page size
+     * @return storage settings for the local file
+     * @deprecated Use {@link #database(DatabaseConfig)} for new stores.
+     */
     @Deprecated
     public static @NotNull StorageConfig local(@NotNull BinaryFileConfig binaryFileConfig) {
         return new StorageConfig(false, binaryFileConfig, null);
     }
 
+    /**
+     * Selects JDBC storage.
+     *
+     * @param databaseConfig connection pool and credential settings
+     * @return storage settings for the selected database
+     */
     public static @NotNull StorageConfig database(@NotNull DatabaseConfig databaseConfig) {
         return new StorageConfig(true, null, databaseConfig);
     }

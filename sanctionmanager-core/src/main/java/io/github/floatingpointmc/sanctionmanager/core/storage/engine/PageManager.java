@@ -19,7 +19,7 @@ import java.util.Map;
  * Writes go to the file immediately and update the cache (write-through); cached pages are copied on read and
  * write. The constructor is Lombok-generated and takes the file path, page size and maximum number of cached
  * pages. Methods other than {@link #initialize()}, {@link #shutdown()}, {@link #clearCache()} and
- * {@link #getPageSize()} require {@link #initialize()} to have been called.
+ * {@code getPageSize()} require {@link #initialize()} to have been called.
  * </p>
  */
 @RequiredArgsConstructor

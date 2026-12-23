@@ -1,3 +1,5 @@
+import com.sun.tools.javac.resources.compiler
+
 plugins {
     id("java")
     id("idea")
@@ -29,6 +31,19 @@ tasks.test {
 subprojects {
     apply {
         plugin("java-library")
+    }
+
+    java {
+        withSourcesJar()
+        withJavadocJar()
+    }
+
+    tasks.withType(Javadoc::class) {
+        options.encoding = "UTF-8"
+    }
+
+    tasks.withType<JavaCompile> {
+        options.encoding = "UTF-8"
     }
 
     dependencies {

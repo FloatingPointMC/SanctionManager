@@ -191,17 +191,14 @@ public class StorageEngine {
     }
 
     /**
-     * Inserts a record and assigns it a new ID.
-     * <p>
-     * The ID of the given entry is ignored; the record is stored with the next ID from the superblock and with
-     * version 0. The given entry object is not modified.
-     * </p>
-     * <p>
-     * CF-08 FIX: Synchronized to prevent concurrent ID assignment and page allocation races.
-     * </p>
+     * Allocates the next global ID and uses it as the type-relative ID as well.
+     * The binary encoder reads withdrawal and override state from the supplied entry.
      *
-     * @param entry the entry to insert
-     * @return the assigned ID
+     * @param entry the pending entry to insert
+     * @param executingTime the time the sanction takes effect
+     * @param expiryTime the expiration time, or {@code null} for a permanent sanction
+     * @return the assigned global and type-relative IDs
+     * @throws IllegalStateException if the pending entry rejects access to its persistence state
      * @throws IOException if writing to the file fails
      * @throws StorageException if the encoded record is too large for a page
      */
@@ -532,6 +529,7 @@ public class StorageEngine {
             this.pageGeneration = pageGeneration;
         }
 
+        /** Returns the page ID, slot index and slot generation for diagnostics. */
         @Override
         public String toString() {
             return String.format("EntryRecordLocation(page=%d, slot=%d, gen=%d)", pageId, slotIndex, slotGeneration);
