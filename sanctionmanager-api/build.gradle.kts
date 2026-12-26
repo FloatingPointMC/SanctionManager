@@ -5,9 +5,6 @@ plugins {
     id("signing")
 }
 
-group = "io.github.floatingpointmc"
-version = "1.0-SNAPSHOT"
-
 java {
     toolchain {
         languageVersion = JavaLanguageVersion.of(8)

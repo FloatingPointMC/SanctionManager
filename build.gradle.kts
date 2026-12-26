@@ -1,4 +1,6 @@
-import com.sun.tools.javac.resources.compiler
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.*
 
 plugins {
     id("java")
@@ -6,7 +8,7 @@ plugins {
 }
 
 group = "io.github.floatingpointmc"
-version = "1.0-SNAPSHOT"
+version = "1.0.0"
 
 java {
     toolchain {
@@ -33,6 +35,9 @@ subprojects {
         plugin("java-library")
     }
 
+    group = "io.github.floatingpointmc"
+    version = "1.0.0"
+
     java {
         withSourcesJar()
         withJavadocJar()
@@ -51,5 +56,67 @@ subprojects {
         annotationProcessor("org.jetbrains:annotations:26.1.0")
         compileOnly("org.projectlombok:lombok:1.18.48")
         annotationProcessor("org.projectlombok:lombok:1.18.48")
+    }
+}
+
+tasks.register("publishToCentralPortal") {
+    group = "publishing"
+    description = "Publishes all modules to Maven Central Portal."
+
+    dependsOn(subprojects.map { "${it.path}:publish" })
+
+    doLast {
+        val username = providers.gradleProperty("ossrhUsername").orNull
+            ?: throw GradleException("Missing ossrhUsername")
+
+        val password = providers.gradleProperty("ossrhPassword").orNull
+            ?: throw GradleException("Missing ossrhPassword")
+
+        val namespace = "io.github.floatingpointmc"
+
+        val credentials = Base64.getEncoder().encodeToString(
+            "$username:$password".toByteArray(Charsets.UTF_8)
+        )
+
+        val url = URL(
+            "https://ossrh-staging-api.central.sonatype.com" +
+                    "/manual/upload/defaultRepository/$namespace" +
+                    "?publishing_type=user_managed"
+        )
+
+        val connection = url.openConnection() as HttpURLConnection
+
+        try {
+            connection.requestMethod = "POST"
+            connection.connectTimeout = 30_000
+            connection.readTimeout = 60_000
+            connection.doOutput = true
+
+            connection.setRequestProperty(
+                "Authorization",
+                "Bearer $credentials"
+            )
+            connection.setRequestProperty("Accept", "*/*")
+
+            val status = connection.responseCode
+
+            val response = (
+                    if (status in 200..299) connection.inputStream
+                    else connection.errorStream
+                    )?.bufferedReader(Charsets.UTF_8)?.use {
+                    it.readText()
+                } ?: ""
+
+            if (status !in 200..299) {
+                throw GradleException(
+                    "Central Portal upload failed: HTTP $status\n$response"
+                )
+            }
+
+            logger.lifecycle("Central Portal submission successful.")
+            logger.lifecycle(response)
+        } finally {
+            connection.disconnect()
+        }
     }
 }
